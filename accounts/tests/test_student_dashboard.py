@@ -1,0 +1,159 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+
+from attendance.models import (
+    AcademicClass,
+    AcademicDepartment,
+    AttendanceRecord,
+    Course,
+    CourseSchedule,
+    ProgramOption,
+    Session,
+)
+
+
+class StudentDashboardTest(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.student = User.objects.create_user(username='student_user', password='pass1234', role='STUDENT')
+        self.lecturer = User.objects.create_user(username='lecturer_user', password='pass1234', role='LECTURER')
+        self.course = Course.objects.create(code='CS102', name='Software Engineering', lecturer=self.lecturer)
+        self.course.enrolled_students.add(self.student)
+        started = timezone.now()
+        expires = started + timezone.timedelta(hours=1)
+        self.session = Session.objects.create(
+            course=self.course,
+            lecturer=self.lecturer,
+            qr_token='student-token',
+            started_at=started,
+            expires_at=expires,
+            location_lat=0.0,
+            location_lng=0.0,
+            location_radius_metres=100,
+            requires_sign_out=True,
+            is_active=True,
+        )
+        AttendanceRecord.objects.create(
+            student=self.student,
+            session=self.session,
+            course=self.course,
+            device_fingerprint='fp-1',
+            location_lat=0.0,
+            location_lng=0.0,
+            blockchain_hash='abc123',
+        )
+
+    def test_student_dashboard_renders_status_cards(self):
+        self.client.force_login(self.student)
+        response = self.client.get('/accounts/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Student Dashboard')
+        self.assertContains(response, 'Quick attendance scan')
+        self.assertContains(response, 'Start scanner')
+        self.assertContains(response, 'Active sessions')
+        self.assertContains(response, 'Second scan enabled')
+        self.assertContains(response, 'Live')
+        self.assertContains(response, 'Open course details')
+        self.assertContains(response, 'View sessions')
+        self.assertContains(response, 'Sign out')
+        self.assertContains(response, 'Recent attendance')
+        self.assertContains(response, 'Partial')
+
+    def test_student_dashboard_includes_split_history_chart_data(self):
+        self.client.force_login(self.student)
+        response = self.client.get('/accounts/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "label: 'Verified'")
+        self.assertContains(response, "label: 'Unverified'")
+        self.assertContains(response, 'studentActiveSessionsData')
+        self.assertContains(response, 'attendanceScannerStartBtn')
+        self.assertContains(response, 'Download PDF')
+
+    def test_student_dashboard_finds_sessions_from_class_membership(self):
+        User = get_user_model()
+        class_student = User.objects.create_user(username='class_student', password='pass1234', role='STUDENT')
+        department = AcademicDepartment.objects.create(code='CS', name='Computer Science')
+        option = ProgramOption.objects.create(department=department, code='SE', name='Software Engineering')
+        academic_class = AcademicClass.objects.create(option=option, name='Y2 SE')
+        academic_class.students.add(class_student)
+
+        class_course = Course.objects.create(code='CS220', name='Class Assigned Course', lecturer=self.lecturer)
+        class_course.classes.add(academic_class)
+
+        now = timezone.now()
+        Session.objects.create(
+            course=class_course,
+            lecturer=self.lecturer,
+            qr_token='class-active-token',
+            started_at=now,
+            expires_at=now + timezone.timedelta(hours=1),
+            location_lat=0.0,
+            location_lng=0.0,
+            location_radius_metres=100,
+            is_active=True,
+        )
+        Session.objects.create(
+            course=class_course,
+            lecturer=self.lecturer,
+            qr_token='class-upcoming-token',
+            started_at=now + timezone.timedelta(hours=2),
+            expires_at=now + timezone.timedelta(hours=3),
+            is_active=False,
+        )
+
+        self.client.force_login(class_student)
+        response = self.client.get('/accounts/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'CS220')
+        self.assertContains(response, 'Class Assigned Course')
+        self.assertContains(response, 'Active')
+        self.assertContains(response, 'Upcoming')
+
+        live = self.client.get('/accounts/dashboard/live/')
+        self.assertEqual(live.status_code, 200)
+        data = live.json()
+        self.assertEqual(data['open_count'], 1)
+        self.assertEqual(data['upcoming_count'], 1)
+
+    def test_student_dashboard_finds_sessions_from_schedule_class_membership(self):
+        User = get_user_model()
+        class_student = User.objects.create_user(username='schedule_student', password='pass1234', role='STUDENT')
+        department = AcademicDepartment.objects.create(code='IT', name='Information Technology')
+        option = ProgramOption.objects.create(department=department, code='SYS', name='Systems')
+        academic_class = AcademicClass.objects.create(option=option, name='IT I')
+        academic_class.students.add(class_student)
+
+        class_course = Course.objects.create(code='IT110', name='Schedule Assigned Course', lecturer=self.lecturer)
+        now = timezone.now()
+        CourseSchedule.objects.create(
+            course=class_course,
+            lecturer=self.lecturer,
+            academic_class=academic_class,
+            date=timezone.localdate(now),
+            start_time=timezone.localtime(now).time(),
+            end_time=timezone.localtime(now + timezone.timedelta(hours=1)).time(),
+        )
+        Session.objects.create(
+            course=class_course,
+            lecturer=self.lecturer,
+            qr_token='schedule-class-active-token',
+            started_at=now,
+            expires_at=now + timezone.timedelta(hours=1),
+            location_lat=0.0,
+            location_lng=0.0,
+            location_radius_metres=100,
+            is_active=True,
+        )
+
+        self.client.force_login(class_student)
+        response = self.client.get('/accounts/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'IT110')
+        live = self.client.get('/accounts/dashboard/live/')
+        self.assertEqual(live.status_code, 200)
+        self.assertEqual(live.json()['open_count'], 1)

@@ -1,0 +1,20 @@
+{% comment %}Renders table rows for sessions. Falls back to several common fields.{% endcomment %}
+{% for s in sessions %}
+<tr>
+  <td>
+    {% if s.course %}
+      {{ s.course.code }} - {{ s.course.name }}
+    {% elif s.course_code %}
+      {{ s.course_code }}
+    {% else %}
+      Course
+    {% endif %}
+  </td>
+  <td>{% if s.started_at %}{{ s.started_at|date:"Y-m-d" }}{% else %}-{% endif %}</td>
+  <td>{% if s.started_at %}{{ s.started_at|date:"H:i" }}{% else %}-{% endif %}</td>
+  <td>{% if s.attendance_rate != None %}{{ s.attendance_rate|floatformat:2 }}{% else %}-{% endif %}</td>
+  <td><a href="#" class="btn btn-sm btn-primary">View</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No sessions available.</td></tr>
+{% endfor %}

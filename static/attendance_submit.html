@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BBAS Attendance Check-in</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: rgba(15, 23, 42, 0.82);
+      --panel-border: rgba(148, 163, 184, 0.22);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --danger: #f87171;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(56, 189, 248, 0.25), transparent 30%),
+        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.18), transparent 28%),
+        linear-gradient(160deg, #020617 0%, #0f172a 48%, #111827 100%);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .shell {
+      width: min(1100px, 100%);
+      display: grid;
+      gap: 20px;
+      grid-template-columns: 1.15fr 0.85fr;
+    }
+
+    .hero, .card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 24px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(18px);
+    }
+
+    .hero {
+      padding: 28px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #bae6fd;
+      font-size: 0.9rem;
+      letter-spacing: 0.02em;
+    }
+
+    h1 {
+      margin: 18px 0 12px;
+      font-size: clamp(2.3rem, 4vw, 4.8rem);
+      line-height: 0.95;
+      letter-spacing: -0.06em;
+      max-width: 12ch;
+    }
+
+    .lede {
+      max-width: 58ch;
+      color: var(--muted);
+      font-size: 1.02rem;
+      line-height: 1.65;
+    }
+
+    .stats {
+      margin-top: 26px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .stat {
+      padding: 16px;
+      border-radius: 18px;
+      background: rgba(15, 23, 42, 0.56);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+
+    .stat strong {
+      display: block;
+      font-size: 1.25rem;
+      margin-bottom: 6px;
+    }
+
+    .stat span {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .card {
+      padding: 22px;
+    }
+
+    .section-title {
+      margin: 0 0 14px;
+      font-size: 1.05rem;
+      letter-spacing: 0.02em;
+      color: #cbd5e1;
+    }
+
+    label {
+      display: block;
+      margin: 14px 0 8px;
+      color: #cbd5e1;
+      font-size: 0.92rem;
+    }
+
+    input, textarea, button {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(2, 6, 23, 0.78);
+      color: var(--text);
+      padding: 12px 14px;
+      font: inherit;
+    }
+
+    textarea {
+      min-height: 96px;
+      resize: vertical;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--accent), #0ea5e9);
+      border: none;
+      margin-top: 14px;
+      color: #00111f;
+    }
+
+    button.secondary {
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .camera {
+      margin-top: 18px;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: #020617;
+      min-height: 280px;
+      position: relative;
+    }
+
+    video, canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: grid;
+      place-items: center;
+    }
+
+    .frame {
+      width: min(70%, 260px);
+      aspect-ratio: 1;
+      border: 2px solid rgba(56, 189, 248, 0.8);
+      border-radius: 22px;
+      box-shadow: 0 0 0 999px rgba(2, 6, 23, 0.32);
+    }
+
+    .status {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      color: var(--muted);
+      min-height: 48px;
+      white-space: pre-wrap;
+    }
+
+    .status.ok { color: #bbf7d0; border-color: rgba(34, 197, 94, 0.35); }
+    .status.err { color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }
+
+    .small {
+      font-size: 0.88rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: 1fr; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <section class="hero">
+      <div class="badge">BBAS Attendance Check-in</div>
+      <h1>Scan the class QR and submit attendance in seconds.</h1>
+      <p class="lede">
+        Capture the session token from the lecturer's QR, attach your browser fingerprint and live location,
+        then submit directly to the Django API. If blockchain anchoring is configured, the record is queued for
+        on-chain verification too.
+      </p>
+
+      <div class="stats">
+        <div class="stat">
+          <strong>1</strong>
+          <span>Scan the session QR or paste the token manually.</span>
+        </div>
+        <div class="stat">
+          <strong>2</strong>
+          <span>Share location and submit your JWT-authenticated attendance.</span>
+        </div>
+        <div class="stat">
+          <strong>3</strong>
+          <span>The backend computes the SHA-256 fingerprint and anchors it later.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Submit Attendance</h2>
+      <label for="jwt">JWT access token</label>
+      <textarea id="jwt" placeholder="Paste student access token here"></textarea>
+
+      <label for="qrToken">QR token</label>
+      <input id="qrToken" placeholder="Token from the QR code">
+
+      <div class="grid">
+        <div>
+          <label for="lat">Latitude</label>
+          <input id="lat" type="number" step="any" placeholder="-1.28333">
+        </div>
+        <div>
+          <label for="lng">Longitude</label>
+          <input id="lng" type="number" step="any" placeholder="36.81667">
+        </div>
+      </div>
+
+      <label for="fingerprint">Device fingerprint</label>
+      <input id="fingerprint" readonly>
+
+      <button id="locateBtn" class="secondary" type="button">Use my current location</button>
+      <button id="submitBtn" type="button">Submit attendance</button>
+
+      <div class="camera">
+        <video id="video" playsinline muted></video>
+        <canvas id="canvas" hidden></canvas>
+        <div class="overlay"><div class="frame"></div></div>
+      </div>
+
+      <button id="scanBtn" class="secondary" type="button">Start camera scanner</button>
+      <div id="status" class="status">Ready. Paste a token or start the camera scanner.</div>
+      <p class="small">Tip: if the camera is blocked, enter the QR token manually and use the location button.</p>
+    </section>
+  </div>
+
+  <script src="https://unpkg.com/jsqr/dist/jsQR.js"></script>
+  <script>
+    const apiUrl = '/api/attendance/submit/';
+    const jwtInput = document.getElementById('jwt');
+    const qrTokenInput = document.getElementById('qrToken');
+    const latInput = document.getElementById('lat');
+    const lngInput = document.getElementById('lng');
+    const fingerprintInput = document.getElementById('fingerprint');
+    const statusEl = document.getElementById('status');
+    const submitBtn = document.getElementById('submitBtn');
+    const locateBtn = document.getElementById('locateBtn');
+    const scanBtn = document.getElementById('scanBtn');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    let stream = null;
+    let scanning = false;
+
+    function setStatus(message, kind = '') {
+      statusEl.textContent = message;
+      statusEl.className = `status ${kind}`.trim();
+    }
+
+    function buildFingerprint() {
+      return [navigator.userAgent, screen.width, screen.height, screen.colorDepth, Intl.DateTimeFormat().resolvedOptions().timeZone].join('|');
+    }
+
+    fingerprintInput.value = buildFingerprint();
+
+    async function useLocation() {
+      if (!navigator.geolocation) {
+        setStatus('Geolocation is not available in this browser.', 'err');
+        return;
+      }
+      setStatus('Requesting live location...');
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          latInput.value = position.coords.latitude.toFixed(6);
+          lngInput.value = position.coords.longitude.toFixed(6);
+          setStatus('Location captured. Ready to submit.', 'ok');
+        },
+        (error) => {
+          setStatus(`Could not get location: ${error.message}`, 'err');
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    }
+
+    async function startScanner() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setStatus('Camera scanning is not supported here. Use the manual token field.', 'err');
+        return;
+      }
+      try {
+        if (stream) {
+          stopScanner();
+        }
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream;
+        await video.play();
+        scanning = true;
+        scanBtn.textContent = 'Stop camera scanner';
+        setStatus('Scanning for a QR token...');
+        requestAnimationFrame(tick);
+      } catch (error) {
+        setStatus(`Could not start camera: ${error.message}`, 'err');
+      }
+    }
+
+    function stopScanner() {
+      scanning = false;
+      scanBtn.textContent = 'Start camera scanner';
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+    }
+
+    function tick() {
+      if (!scanning || video.readyState < 2) return;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imageData.data, imageData.width, imageData.height);
+      if (code?.data) {
+        qrTokenInput.value = code.data.trim();
+        setStatus('QR token captured. You can submit now.', 'ok');
+        stopScanner();
+        return;
+      }
+      requestAnimationFrame(tick);
+    }
+
+    async function submitAttendance() {
+      const payload = {
+        qr_token: qrTokenInput.value.trim(),
+        location_lat: Number(latInput.value),
+        location_lng: Number(lngInput.value),
+        device_fingerprint: fingerprintInput.value.trim(),
+      };
+
+      if (!payload.qr_token || Number.isNaN(payload.location_lat) || Number.isNaN(payload.location_lng)) {
+        setStatus('Fill the QR token and location fields before submitting.', 'err');
+        return;
+      }
+
+      try {
+        setStatus('Submitting attendance...');
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${jwtInput.value.trim()}`,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.detail || JSON.stringify(data));
+        }
+
+        setStatus(`Attendance submitted successfully.\nRecord: ${data.attendance_id}\nHash: ${data.blockchain_hash}`, 'ok');
+      } catch (error) {
+        setStatus(`Submission failed: ${error.message}`, 'err');
+      }
+    }
+
+    locateBtn.addEventListener('click', useLocation);
+    scanBtn.addEventListener('click', () => scanning ? stopScanner() : startScanner());
+    submitBtn.addEventListener('click', submitAttendance);
+
+    window.addEventListener('beforeunload', stopScanner);
+  </script>
+</body>
+</html>

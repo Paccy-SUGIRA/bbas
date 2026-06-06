@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container py-4">
+  <h4>Session Attendance</h4>
+  <div class="card mt-3">
+    <div class="card-body">
+      <p id="sessionMeta">Loading session...</p>
+      <div class="table-responsive">
+        <table class="table table-sm" id="sessionAttendanceTable">
+          <thead><tr><th>Student</th><th>Submitted</th><th>Signed out</th><th>Hash</th><th>Status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const sessionId = '{{ session_id }}';
+  function getCsrf(){ return document.cookie.match('(^|;)\\s*csrftoken\\s*=\\s*([^;]+)')?.pop(); }
+  function showToast(msg, timeout=3000){ const id='t'+Date.now(); const d = document.createElement('div'); d.className='alert alert-info position-fixed bottom-0 end-0 m-3'; d.id=id; d.textContent=msg; document.body.appendChild(d); setTimeout(()=>d.remove(), timeout); }
+  function setButtonLoading(btn, loading){ if(!btn) return; if(loading){ btn.dataset.orig = btn.innerHTML; btn.disabled=true; btn.insertAdjacentHTML('afterbegin','<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>'); } else { btn.disabled=false; const sp=btn.querySelector('.spinner-border'); if(sp) sp.remove(); if(btn.dataset.orig){ btn.innerHTML = btn.dataset.orig; delete btn.dataset.orig; } } }
+  async function load(){
+    const r = await fetch(`/api/sessions/session/${sessionId}/attendance/`);
+    if(!r.ok){ document.getElementById('sessionMeta').textContent = 'Failed to load session attendance.'; return; }
+    const j = await r.json();
+    document.getElementById('sessionMeta').textContent = `Session: ${j.session_id} — ${j.attendance.length} records`;
+    const tbody = document.querySelector('#sessionAttendanceTable tbody'); tbody.innerHTML = '';
+    (j.attendance||[]).forEach(a=>{
+      const tr = document.createElement('tr');
+      const signoutBtn = a.attendance_state==='PARTIAL' ? `<button class="btn btn-sm btn-outline-primary signoutBtn" data-attid="${a.id}">Sign out</button>` : '';
+      const retryBtn = (a.blockchain_status==='FAILED' || a.blockchain_status==='PENDING') ? `<button class="btn btn-sm btn-warning retryBtn" data-attid="${a.id}">Retry</button>` : '';
+      tr.innerHTML = `<td>${a.student}</td><td>${a.submitted_at||''}</td><td>${a.signed_out_at||'-'}</td><td>${a.blockchain_hash||''}</td><td>${a.attendance_state||''}</td><td>${signoutBtn} ${retryBtn}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // delegate actions
+  document.addEventListener('click', async (ev)=>{
+    const sBtn = ev.target.closest('.signoutBtn');
+    if(sBtn){
+      const attId = sBtn.dataset.attid; if(!confirm('Sign out this student?')) return;
+      try{ setButtonLoading(sBtn, true); const res = await fetch(`/api/sessions/sign-out/attendance/${attId}/`, {method:'POST', headers:{'X-CSRFToken':getCsrf()}, credentials:'same-origin'}); if(!res.ok) throw res; showToast('Signed out'); await load(); }catch(e){ console.error(e); showToast('Failed to sign out'); } finally{ setButtonLoading(sBtn, false); }
+    }
+    const rBtn = ev.target.closest('.retryBtn');
+    if(rBtn){
+      const attId = rBtn.dataset.attid; if(!confirm('Retry anchoring for this attendance?')) return;
+      try{ setButtonLoading(rBtn, true); const res = await fetch(`/api/sessions/anchor/retry/${attId}/`, {method:'POST', headers:{'X-CSRFToken':getCsrf()}, credentials:'same-origin'}); if(!res.ok) throw res; showToast('Re-anchor queued'); await load(); }catch(e){ console.error(e); showToast('Failed to queue re-anchor'); } finally{ setButtonLoading(rBtn, false); }
+    }
+  });
+  window.addEventListener('load', load);
+</script>
+{% endblock %}

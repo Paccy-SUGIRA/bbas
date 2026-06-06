@@ -1,0 +1,257 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container py-4">
+  <h4>Course Details</h4>
+  <div id="courseMeta">Loading...</div>
+  <div class="alert alert-info mt-3">
+    When you open a session, your browser will ask for location access. Choose <strong>Allow</strong> or <strong>Always allow</strong> for this site so future session openings do not keep prompting.
+  </div>
+  <div class="row g-3 mt-2" id="courseSummaryRow">
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Sessions</div><div class="fs-4 fw-semibold" id="courseTotalSessions">—</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Active</div><div class="fs-4 fw-semibold text-success" id="courseActiveSessions">—</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Upcoming</div><div class="fs-4 fw-semibold text-warning" id="courseUpcomingSessions">—</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Attendance</div><div class="fs-4 fw-semibold" id="courseAttendanceSummary">—</div></div></div></div>
+  </div>
+  <div class="card mt-3">
+    <div class="card-body">
+      <div id="openSessionNotice" class="alert alert-info d-none"></div>
+      <div class="table-responsive">
+        <table class="table table-sm" id="courseSessionsTable">
+          <thead><tr><th>Time</th><th>Status</th><th>Attendance</th><th>Verified</th><th>Actions</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const courseId = '{{ course_id }}';
+  async function load(){
+    const r = await fetch(`/api/sessions/courses/${courseId}/sessions/`);
+    if(!r.ok){ document.getElementById('courseMeta').textContent = 'Failed to load course sessions.'; return; }
+    const j = await r.json();
+    document.getElementById('courseMeta').textContent = `${j.course_code} — ${j.course_name}`;
+    document.getElementById('courseTotalSessions').textContent = j.summary?.total_sessions ?? '—';
+    document.getElementById('courseActiveSessions').textContent = j.summary?.active_sessions ?? '—';
+    document.getElementById('courseUpcomingSessions').textContent = j.summary?.upcoming_sessions ?? '—';
+    document.getElementById('courseAttendanceSummary').textContent = j.summary ? `${j.summary.attendance_count || 0} attendances · ${j.summary.verified_count || 0} verified` : '—';
+    const tbody = document.querySelector('#courseSessionsTable tbody'); tbody.innerHTML = '';
+    (j.sessions||[]).forEach(s=>{
+      const tr = document.createElement('tr');
+      const openAction = s.can_open
+        ? `<button class="btn btn-sm btn-success openSessionBtn" data-session-id="${s.id}">Open Session</button>`
+        : (s.can_view_attendance ? `<a class="btn btn-sm btn-primary" href="/api/sessions/session/${s.id}/">Open Attendance</a>` : '<span class="text-muted small">View only</span>');
+      tr.innerHTML = `<td>${s.time_label || (s.started_at ? new Date(s.started_at).toLocaleString() : '-')}</td><td><span class="badge bg-${s.status_class || 'secondary'}">${s.status_label || s.status || 'Unknown'}</span></td><td>${s.attendance_count}</td><td>${s.verified_count}</td><td>${openAction}</td>`;
+      tbody.appendChild(tr);
+    });
+
+    document.querySelectorAll('.openSessionBtn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sessionId = btn.dataset.sessionId;
+        if (!navigator.geolocation) {
+          alert('Geolocation is not available in this browser.');
+          return;
+        }
+        document.getElementById('openSessionNotice').textContent = 'Requesting location access... choose Allow or Always allow in the browser prompt if asked.';
+        document.getElementById('openSessionNotice').classList.remove('d-none');
+        navigator.geolocation.getCurrentPosition(async (position) => {
+          try {
+            const res = await fetch(`/api/sessions/open/${sessionId}/`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.cookie.match('(^|;)\\s*csrftoken\\s*=\\s*([^;]+)')?.pop(),
+              },
+              credentials: 'same-origin',
+              body: JSON.stringify({
+                location_lat: position.coords.latitude,
+                location_lng: position.coords.longitude,
+                location_radius_metres: 100,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Failed to open session');
+            document.getElementById('openSessionNotice').textContent = `Opened session ${sessionId}. Refreshing...`;
+            document.getElementById('openSessionNotice').classList.remove('d-none');
+            await load();
+          } catch (error) {
+            alert(error.message || 'Failed to open session');
+          }
+        }, () => alert('Location permission is required to open a session.'));
+      });
+    });
+  }
+  // ── Live attendance poller ────────────────────────────────────────────────
+  let livePoller = null;
+
+  async function pollLive() {
+    try {
+      const res = await fetch('/accounts/dashboard/live/', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const d = await res.json();
+
+      // Only lecturers get live feed; students/admins still benefit from the
+      // summary card refresh triggered by load() below.
+      if (d.role !== 'LECTURER') return;
+
+      const s = d.active_session;
+
+      // If no active session, show upcoming sessions list and remove live strip
+      if (!s) {
+        document.getElementById('liveAttStrip')?.remove();
+        document.getElementById('liveFeedWrap')?.remove();
+
+        let notice = document.getElementById('liveUpcomingNotice');
+        if (!notice) {
+          notice = document.createElement('div');
+          notice.id = 'liveUpcomingNotice';
+          notice.className = 'mt-2';
+          document.querySelector('.card-body')?.prepend(notice);
+        }
+
+        const sessions = d.upcoming_sessions || (d.upcoming ? [d.upcoming] : []);
+        // Only show sessions for this course
+        const relevant = sessions.filter(u => !u.course_id || u.course_id === courseId);
+
+        if (relevant.length > 0) {
+          notice.innerHTML = relevant.map(u => {
+            const overdueWarning = u.overdue
+              ? `<span class="badge bg-warning text-dark ms-2">Overdue — not opened</span>`
+              : '';
+            return `<div class="alert alert-info py-2 mb-1 d-flex align-items-center justify-content-between">
+                      <span>
+                        <strong>${u.course_code}</strong> starts ${u.starts_at} — closes ${u.expires_at}
+                        ${overdueWarning}
+                      </span>
+                      <button class="btn btn-sm btn-success openSessionBtn ms-3"
+                              data-session-id="${u.id}">Open Session</button>
+                    </div>`;
+          }).join('');
+
+          // wire up the Open Session buttons injected here
+          notice.querySelectorAll('.openSessionBtn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const sessionId = btn.dataset.sessionId;
+              if (!navigator.geolocation) { alert('Geolocation not available.'); return; }
+              btn.disabled = true; btn.textContent = 'Getting location…';
+              navigator.geolocation.getCurrentPosition(async (pos) => {
+                try {
+                  const res = await fetch(`/api/sessions/open/${sessionId}/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json',
+                                'X-CSRFToken': document.cookie.match('(^|;)\s*csrftoken\s*=\s*([^;]+)')?.pop() },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ location_lat: pos.coords.latitude,
+                                           location_lng: pos.coords.longitude,
+                                           location_radius_metres: 100 }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.detail || 'Failed');
+                  await load();   // refresh main table
+                  await pollLive();  // refresh live strip immediately
+                } catch(e) { alert(e.message); btn.disabled = false; btn.textContent = 'Open Session'; }
+              }, () => { alert('Location permission required.'); btn.disabled = false; btn.textContent = 'Open Session'; });
+            });
+          });
+        } else {
+          notice.innerHTML = '';
+        }
+        return;
+      }
+
+      // Only show live data for the course this page belongs to
+      if (s.course_id !== courseId) return;
+
+      // Remove any upcoming notice since we have an active session
+      document.getElementById('liveUpcomingNotice')?.remove();
+
+      // ── Live status strip ─────────────────────────────────────────────────
+      let strip = document.getElementById('liveAttStrip');
+      if (!strip) {
+        strip = document.createElement('div');
+        strip.id = 'liveAttStrip';
+        strip.className = 'alert alert-success d-flex align-items-center flex-wrap gap-3 mt-2 py-2';
+        document.querySelector('.card-body')?.prepend(strip);
+      }
+      strip.innerHTML = `
+        <span class="d-inline-block rounded-circle bg-success flex-shrink-0"
+              style="width:9px;height:9px;animation:livepulse 1.4s infinite"></span>
+        <span>
+          Session open &nbsp;·&nbsp;
+          <strong>${s.present}</strong> of <strong>${s.enrolled}</strong> checked in
+          &nbsp;·&nbsp; closes <strong>${s.expires_at}</strong>
+          &nbsp;·&nbsp; <span id="liveCountdown"></span> remaining
+        </span>
+        <div class="progress flex-grow-1" style="height:6px;min-width:100px">
+          <div class="progress-bar bg-success" style="width:${s.pct}%"></div>
+        </div>`;
+
+      // ── Countdown tick ────────────────────────────────────────────────────
+      let remaining = s.secs_remaining;
+      clearInterval(window._cdInterval);
+      window._cdInterval = setInterval(() => {
+        remaining = Math.max(0, remaining - 1);
+        const cdEl = document.getElementById('liveCountdown');
+        if (cdEl) {
+          const m = Math.floor(remaining / 60);
+          const sc = String(remaining % 60).padStart(2, '0');
+          cdEl.textContent = `${m}:${sc}`;
+        }
+        if (remaining === 0) clearInterval(window._cdInterval);
+      }, 1000);
+
+      // ── Live check-in feed ────────────────────────────────────────────────
+      let feedWrap = document.getElementById('liveFeedWrap');
+      if (!feedWrap) {
+        feedWrap = document.createElement('div');
+        feedWrap.id = 'liveFeedWrap';
+        feedWrap.className = 'mt-3 border-top pt-2';
+        feedWrap.innerHTML = `
+          <p class="fw-semibold small text-muted mb-1">Live check-ins (last 20)</p>
+          <ul id="liveFeedList" class="list-group list-group-flush small"></ul>`;
+        document.querySelector('.card-body')?.appendChild(feedWrap);
+      }
+      const feedList = document.getElementById('liveFeedList');
+      if (feedList && s.feed) {
+        feedList.innerHTML = s.feed.map(f => {
+          const bcBadge = f.blockchain_status === 'SUCCESS'
+            ? '<span class="badge bg-success ms-1">Anchored</span>'
+            : '<span class="badge bg-secondary ms-1">Pending</span>';
+          const soBadge = f.signed_out
+            ? '<span class="badge bg-info text-dark ms-1">Signed out</span>' : '';
+          return `<li class="list-group-item px-0 py-1 d-flex justify-content-between align-items-center">
+                    <span>${f.student} <span class="text-muted">${f.submitted_at}</span></span>
+                    <span>${bcBadge}${soBadge}</span>
+                  </li>`;
+        }).join('');
+      }
+    } catch (e) {
+      console.warn('Live poll error', e);
+    }
+  }
+
+  // inject pulse animation CSS once
+  if (!document.getElementById('livePulseStyle')) {
+    const st = document.createElement('style');
+    st.id = 'livePulseStyle';
+    st.textContent = '@keyframes livepulse{0%,100%{opacity:1}50%{opacity:.2}}';
+    document.head.appendChild(st);
+  }
+
+  window.addEventListener('load', () => {
+    load();          // existing full page load (unchanged)
+    pollLive();      // immediate first poll
+    livePoller = setInterval(pollLive, 15000);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearInterval(livePoller);
+      clearInterval(window._cdInterval);
+    } else {
+      pollLive();
+      livePoller = setInterval(pollLive, 15000);
+    }
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>BBAS SPA Dashboard</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;max-width:1100px;margin:24px auto;padding:0 12px}
+    .hidden{display:none}
+    pre{background:#f5f5f5;padding:8px}
+    img.qr{width:220px;height:220px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+    .card{border:1px solid #ddd;border-radius:12px;padding:16px;background:#fff}
+    .field{display:block;width:100%;margin:8px 0;padding:10px;box-sizing:border-box}
+    .muted{color:#666;font-size:0.95rem}
+  </style>
+  <script src="https://unpkg.com/html5-qrcode@2.3.7/minified/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <h1>BBAS Dashboard (SPA)</h1>
+
+  <section id="login-section">
+    <h2>Login (API / JWT)</h2>
+    <form id="login-form">
+      <input id="username" placeholder="username" required />
+      <input id="password" type="password" placeholder="password" required />
+      <button>Login</button>
+    </form>
+    <p>or paste an existing access token:</p>
+    <textarea id="token-input" rows="3" style="width:100%"></textarea>
+    <button id="use-token">Use token</button>
+    <div id="login-result"></div>
+  </section>
+
+  <section id="dashboard-section" class="hidden">
+    <button id="logout">Logout</button>
+    <h2 id="role-heading"></h2>
+    <div id="dashboard-content"></div>
+    <hr />
+    <section id="admin-section" class="hidden">
+      <h3>Admin Management</h3>
+      <div class="grid">
+        <div class="card">
+          <h4>Create Course</h4>
+          <input id="course-name" class="field" placeholder="Course name" />
+          <input id="course-code" class="field" placeholder="Course code" />
+          <textarea id="course-description" class="field" rows="3" placeholder="Description"></textarea>
+          <select id="course-lecturer" class="field"></select>
+          <button id="create-course">Create Course</button>
+          <div id="course-result" class="muted"></div>
+        </div>
+        <div class="card">
+          <h4>Start Session</h4>
+          <select id="session-course" class="field"></select>
+          <input id="session-duration" class="field" type="number" min="1" value="15" placeholder="Duration minutes" />
+          <input id="session-lat" class="field" type="number" step="any" placeholder="Latitude" />
+          <input id="session-lng" class="field" type="number" step="any" placeholder="Longitude" />
+          <input id="session-radius" class="field" type="number" min="1" value="100" placeholder="Radius metres" />
+          <button id="start-session-admin">Start Session</button>
+          <div id="session-result" class="muted"></div>
+          <div id="session-qr-holder"></div>
+        </div>
+      </div>
+    </section>
+    <section id="attendance-section">
+      <h3>Scan & Submit Attendance</h3>
+      <p>Device fingerprint: <span id="device-fingerprint"></span></p>
+      <div>
+        <button id="start-scan">Start QR Camera Scan</button>
+        <button id="stop-scan" class="hidden">Stop Scan</button>
+      </div>
+      <div id="qr-reader" style="width:320px; height:260px; margin-top:8px"></div>
+      <p>Scanned token: <code id="scanned-token"></code></p>
+      <div id="manual-fallback" style="margin-top:8px; display:none">
+        <label>Or paste token manually: <input id="manual-token" /></label>
+        <button id="paste-token-btn">Use pasted token</button>
+      </div>
+      <button id="submit-attendance">Submit Attendance</button>
+      <div id="attendance-result"></div>
+    </section>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>

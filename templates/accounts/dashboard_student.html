@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { background: linear-gradient(180deg, #f7f9fc 0%, #eef3f9 100%); }
+    .soft-card { box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06); border: 0; }
+    .muted-label { color: #6b7280; font-size: 0.875rem; }
+    .status-pill { font-size: 0.75rem; }
+  </style>
+    <script src="https://unpkg.com/jsqr/dist/jsQR.js"></script>
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <div class="container-fluid">
+      <a class="navbar-brand fw-semibold" href="#">BBAS Student</a>
+      <form action="{% url 'accounts:logout' %}" method="post" class="ms-auto">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+      </form>
+    </div>
+  </nav>
+
+
+
+
+  <main class="container py-4">
+    <style>
+    @keyframes livepulse { 0%,100%{opacity:1} 50%{opacity:.2} }
+    </style>
+    
+    <div class="card mb-4" id="studentLiveCard">
+      <div class="card-header bg-white d-flex align-items-center justify-content-between py-2">
+        <span class="fw-semibold d-flex align-items-center gap-2">
+          <span class="d-inline-block rounded-circle bg-success flex-shrink-0"
+                style="width:9px;height:9px;animation:livepulse 1.4s infinite"></span>
+          Open Sessions
+        </span>
+        <small class="text-muted">Refreshes every 15s</small>
+      </div>
+      <div class="card-body p-0" id="studentLiveBody">
+        <div class="text-muted text-center py-3">
+          <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+          Checking for open sessions…
+        </div>
+      </div>
+    </div>
+    
+    <script>
+    (function () {
+      'use strict';
+      const POLL_MS = 15000;
+      let poller = null;
+    
+      function secsToLabel(secs) {
+        if (secs <= 0) return 'Closing…';
+        const m = Math.floor(secs / 60);
+        const s = String(secs % 60).padStart(2, '0');
+        return m + ':' + s + ' left';
+      }
+    
+      const cdIntervals = {};
+    
+      function startCountdowns() {
+        document.querySelectorAll('[data-secs-remaining]').forEach(el => {
+          const sid = el.dataset.sessionId;
+          if (cdIntervals[sid]) clearInterval(cdIntervals[sid]);
+          let rem = parseInt(el.dataset.secsRemaining, 10);
+          cdIntervals[sid] = setInterval(() => {
+            rem = Math.max(0, rem - 1);
+            el.textContent = secsToLabel(rem);
+            el.dataset.secsRemaining = rem;
+            if (rem === 0) clearInterval(cdIntervals[sid]);
+          }, 1000);
+        });
+      }
+    
+      async function fetchLive() {
+        try {
+          const res = await fetch('/accounts/dashboard/live/', { credentials: 'same-origin' });
+          if (!res.ok) return;
+          const d = await res.json();
+          if (d.role !== 'STUDENT') return;
+    
+          const body = document.getElementById('studentLiveBody');
+          if ((!d.open_sessions || d.open_sessions.length === 0) && (!d.upcoming_sessions || d.upcoming_sessions.length === 0)) {
+            Object.keys(cdIntervals).forEach(k => clearInterval(cdIntervals[k]));
+            body.innerHTML = '<p class="text-muted mb-0 py-3 text-center">No open or upcoming sessions for your courses right now.</p>';
+            return;
+          }
+    
+          body.innerHTML = '<ul class="list-group list-group-flush">' +
+            (d.open_sessions || []).map(s => {
+              let action;
+              if (s.checked_in) {
+                if (s.requires_sign_out && !s.signed_out) {
+                  action = `<span class="badge bg-success me-1">Checked in</span>
+                            <a href="/attendance/submit/?session=${s.id}&mode=signout"
+                               class="btn btn-sm btn-outline-warning py-0 px-2">Sign out</a>`;
+                } else {
+                  action = '<span class="badge bg-success">Checked in ✓</span>';
+                }
+              } else {
+                action = `<a href="/attendance/submit/?session=${s.id}"
+                             class="btn btn-sm btn-success py-0 px-2">Submit attendance</a>`;
+              }
+              return `
+                <li class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+                  <div>
+                    <span class="fw-semibold">${s.course_code}</span>
+                    <span class="text-muted small ms-1">${s.course_name}</span>
+                    <div class="small text-muted mt-1">
+                      Closes at ${s.expires_at} &nbsp;·&nbsp;
+                      <span data-session-id="${s.id}"
+                            data-secs-remaining="${s.secs_remaining}">${secsToLabel(s.secs_remaining)}</span>
+                    </div>
+                  </div>
+                  <div class="d-flex align-items-center gap-2">${action}</div>
+                </li>`;
+            }).join('') +
+            (d.upcoming_sessions || []).map(s => `
+                <li class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+                  <div>
+                    <span class="fw-semibold">${s.course_code}</span>
+                    <span class="text-muted small ms-1">${s.course_name}</span>
+                    <div class="small text-muted mt-1">Starts at ${s.starts_at} &nbsp;·&nbsp; closes at ${s.expires_at}</div>
+                  </div>
+                  <span class="badge bg-warning text-dark">Upcoming</span>
+                </li>`).join('') + '</ul>';
+    
+          startCountdowns();
+        } catch (e) {
+          console.warn('Student live poll error', e);
+        }
+      }
+    
+      window.addEventListener('load', () => {
+        fetchLive();
+        poller = setInterval(fetchLive, POLL_MS);
+      });
+    
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          clearInterval(poller);
+          Object.keys(cdIntervals).forEach(k => clearInterval(cdIntervals[k]));
+        } else {
+          fetchLive();
+          poller = setInterval(fetchLive, POLL_MS);
+        }
+      });
+    })();
+    </script>
+    
+    
+      <div class="col-12">
+        <div class="card soft-card">
+          <div class="card-body">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+              <div>
+                <h2 class="h5 mb-1">Quick attendance scan</h2>
+                <div class="muted-label">Open this scanner, point it at the lecturer's QR code, and the page will submit the check-in using your signed-in session.</div>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary btn-sm" id="attendanceScannerStartBtn">Start scanner</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="attendanceScannerStopBtn" disabled>Stop</button>
+              </div>
+            </div>
+            <div class="row g-3 mt-3 align-items-start">
+              <div class="col-lg-7">
+                <div class="border rounded-3 bg-dark-subtle p-2">
+                  <video id="attendanceScannerVideo" class="w-100 rounded-2" playsinline muted style="min-height: 220px; object-fit: cover;"></video>
+                  <canvas id="attendanceScannerCanvas" hidden></canvas>
+                </div>
+              </div>
+              <div class="col-lg-5">
+                <div class="alert alert-secondary py-2 mb-3" id="attendanceScannerStatus">Ready to scan. Ask the lecturer to display the QR on their dashboard, then start the scanner here.</div>
+                <div class="small text-muted mb-2">Last token captured:</div>
+                <div class="border rounded-3 bg-light p-2 text-break small" id="attendanceScannerToken">None yet</div>
+                <div class="d-flex gap-2 mt-3">
+                  <button type="button" class="btn btn-outline-primary btn-sm" id="attendanceScannerSubmitBtn">Submit token</button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.reload()">Refresh sessions</button>
+                </div>
+                <div class="small text-muted mt-2">The page will also request your location automatically when it submits.</div>
+                <div class="small text-muted mt-2" id="attendanceScannerResult"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div>
+        <h1 class="h3 mb-1">Student Dashboard</h1>
+        <div class="muted-label">Track your enrolled courses, current sessions, and attendance history.</div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg-4">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <div class="muted-label">Enrolled courses</div>
+            <div class="display-6 fw-semibold">{{ student_summary.enrolled_courses|default:'0' }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <div class="muted-label">Active sessions</div>
+            <div class="display-6 fw-semibold text-success">{{ student_summary.active_sessions_count|default:'0' }}</div>
+            <div class="muted-label">{{ student_summary.upcoming_sessions_count|default:'0' }} upcoming</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-lg-4">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <div class="muted-label">Recent attendance items</div>
+            <div class="display-6 fw-semibold text-primary">{{ student_summary.recent_attendance_count|default:'0' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-lg-7">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <div>
+                <h2 class="h5 mb-0">Active sessions</h2>
+                <div class="muted-label">Sessions you can check into now, complete, or prepare for.</div>
+              </div>
+            </div>
+            {% if active_sessions %}
+              <div class="row g-3">
+                {% for session in active_sessions %}
+                  <div class="col-md-6">
+                    <div class="border rounded-3 p-3 h-100 bg-white">
+                      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                        <div>
+                          <div class="fw-semibold">{{ session.course_code }} - {{ session.course_name }}</div>
+                          <div class="muted-label">Started {{ session.started_at_display }}</div>
+                        </div>
+                        <span class="badge bg-{{ session.status_class }} status-pill">{{ session.status_label }}</span>
+                      </div>
+                      <div class="small text-muted mb-2">Expires {{ session.expires_at_display }}</div>
+                      <div class="d-flex flex-wrap gap-2">
+                        {% if session.is_live and session.requires_sign_out %}
+                          <span class="badge bg-warning text-dark">Second scan enabled</span>
+                        {% elif session.is_live %}
+                          <span class="badge bg-secondary">Second scan off</span>
+                        {% else %}
+                          <span class="badge bg-light text-dark border">Waiting to start</span>
+                        {% endif %}
+                        <span class="badge bg-light text-dark border">Session ID: {{ session.id|slice:':8' }}</span>
+                      </div>
+                      <div class="mt-3 d-flex gap-2">
+                        <a class="btn btn-sm btn-primary flex-fill" href="/api/sessions/courses/{{ session.course_id }}/detail/">Open course details</a>
+                        {% if session.requires_sign_out and session.user_attendance_id and not session.user_signed_out %}
+                          <button class="btn btn-sm btn-outline-danger flex-fill studentSignOutBtn" data-att-id="{{ session.user_attendance_id }}">Sign out</button>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="alert alert-info mb-0">No active sessions right now.</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <h2 class="h5 mb-3">Enrolled courses</h2>
+            <ul class="list-group list-group-flush">
+              {% for c in enrolled %}
+                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                  <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                      <div class="fw-semibold">{{ c.code }}</div>
+                      {% if c.has_active_session %}
+                        <span class="badge bg-success">Live</span>
+                      {% endif %}
+                    </div>
+                    <div class="muted-label">{{ c.name }}</div>
+                  </div>
+                  <a class="btn btn-sm btn-outline-primary" href="/api/sessions/courses/{{ c.id }}/detail/">View sessions</a>
+                </li>
+              {% empty %}
+                <li class="list-group-item px-0">Not enrolled in any courses</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3">
+      <div class="col-lg-7">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <div>
+                <h2 class="h5 mb-0">Recent attendance</h2>
+                <div class="muted-label">Latest check-ins, sign-outs, and blockchain status.</div>
+              </div>
+              <div>
+                <a class="btn btn-sm btn-outline-secondary" href="{% url 'accounts:dashboard_attendance_pdf' %}">Download PDF</a>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-sm align-middle" id="studentAttendanceTable">
+                <thead>
+                  <tr>
+                    <th>Course</th>
+                    <th>When</th>
+                    <th>Status</th>
+                    <th>Verified</th>
+                    <th>Tx</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for a in recent_attendance %}
+                    <tr data-att-id="{{ a.id }}">
+                      <td>
+                        <div class="fw-semibold">{{ a.course_code }}</div>
+                        <div class="muted-label">{{ a.course_name }}</div>
+                      </td>
+                      <td>{{ a.submitted_at_display }}</td>
+                      <td>
+                        {% if a.attendance_state == 'COMPLETE' %}
+                          <span class="badge bg-success status-pill">Complete</span>
+                        {% elif a.attendance_state == 'PARTIAL' %}
+                          <span class="badge bg-warning text-dark status-pill">Partial</span>
+                        {% else %}
+                          <span class="badge bg-primary status-pill">Present</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        {% if a.is_verified %}
+                          <span class="badge bg-success status-pill">Yes</span>
+                        {% else %}
+                          <span class="badge bg-secondary status-pill">No</span>
+                        {% endif %}
+                      </td>
+                      <td class="text-break small">{{ a.tx_hash|default:'-' }}</td>
+                    </tr>
+                  {% empty %}
+                    <tr><td colspan="5">No attendance records</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div class="card soft-card h-100">
+          <div class="card-body">
+            <h2 class="h5 mb-3">Your attendance history</h2>
+            <canvas id="studentHistoryChart" height="220"></canvas>
+            <div class="muted-label mt-3">This chart shows verified vs unverified attendance across your recent records.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  {{ recent_attendance|json_script:"studentRecentAttendanceData" }}
+  {{ active_sessions|json_script:"studentActiveSessionsData" }}
+  <script>
+    let attendanceScannerStream = null;
+    let attendanceScannerActive = false;
+
+    function getCsrfToken() {
+      return document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] || '';
+    }
+
+    function buildFingerprint() {
+      try {
+        return [
+          navigator.userAgent || 'unknown',
+          screen.width || 0,
+          screen.height || 0,
+          screen.colorDepth || 0,
+          Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        ].join('|');
+      } catch (error) {
+        return navigator.userAgent || 'unknown';
+      }
+    }
+
+    function setAttendanceScannerStatus(message, kind = 'secondary') {
+      const statusEl = document.getElementById('attendanceScannerStatus');
+      if (!statusEl) return;
+      statusEl.className = `alert alert-${kind} py-2 mb-0`;
+      statusEl.textContent = message;
+    }
+
+    function stopAttendanceScanner() {
+      const video = document.getElementById('attendanceScannerVideo');
+      const startBtn = document.getElementById('attendanceScannerStartBtn');
+      const stopBtn = document.getElementById('attendanceScannerStopBtn');
+
+      attendanceScannerActive = false;
+      if (attendanceScannerStream) {
+        attendanceScannerStream.getTracks().forEach((track) => track.stop());
+        attendanceScannerStream = null;
+      }
+      if (video) video.srcObject = null;
+      if (startBtn) startBtn.disabled = false;
+      if (stopBtn) stopBtn.disabled = true;
+    }
+
+    async function getCurrentLocation() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not available in this browser.'));
+          return;
+        }
+
+        navigator.geolocation.getCurrentPosition(
+          (position) => resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          }),
+          (error) => reject(error),
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+        );
+      });
+    }
+
+    async function submitScannedAttendance(qrToken) {
+      const token = (qrToken || '').trim();
+      const resultEl = document.getElementById('attendanceScannerResult');
+      if (!token) {
+        setAttendanceScannerStatus('No QR token detected yet.', 'warning');
+        return;
+      }
+
+      try {
+        setAttendanceScannerStatus('Requesting location and submitting attendance...', 'info');
+        const coords = await getCurrentLocation();
+        const response = await fetch('/api/attendance/submit/', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCsrfToken(),
+          },
+          body: JSON.stringify({
+            qr_token: token,
+            location_lat: coords.latitude,
+            location_lng: coords.longitude,
+            device_fingerprint: buildFingerprint(),
+          }),
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.detail || 'Attendance submission failed.');
+        }
+
+        if (resultEl) {
+          resultEl.textContent = data.detail || 'Attendance submitted successfully.';
+        }
+        setAttendanceScannerStatus('Attendance captured successfully.', 'success');
+        stopAttendanceScanner();
+        window.setTimeout(() => window.location.reload(), 900);
+      } catch (error) {
+        console.error(error);
+        setAttendanceScannerStatus(error.message || 'Attendance submission failed.', 'danger');
+      }
+    }
+
+    async function startAttendanceScanner() {
+      const video = document.getElementById('attendanceScannerVideo');
+      const canvas = document.getElementById('attendanceScannerCanvas');
+      const startBtn = document.getElementById('attendanceScannerStartBtn');
+      const stopBtn = document.getElementById('attendanceScannerStopBtn');
+      const resultEl = document.getElementById('attendanceScannerResult');
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setAttendanceScannerStatus('Camera scanning is not supported here. Use the lecturer QR directly or ask for the session token fallback.', 'warning');
+        return;
+      }
+
+      try {
+        stopAttendanceScanner();
+        attendanceScannerStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = attendanceScannerStream;
+        await video.play();
+        attendanceScannerActive = true;
+        if (startBtn) startBtn.disabled = true;
+        if (stopBtn) stopBtn.disabled = false;
+        if (resultEl) resultEl.textContent = '';
+        setAttendanceScannerStatus('Point your camera at the lecturer QR code. The page will submit automatically.', 'info');
+        requestAnimationFrame(() => tickAttendanceScanner(video, canvas));
+      } catch (error) {
+        console.error(error);
+        setAttendanceScannerStatus(`Could not start camera: ${error.message}`, 'danger');
+      }
+    }
+
+    function tickAttendanceScanner(video, canvas) {
+      if (!attendanceScannerActive || !video || video.readyState < 2) return;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imageData.data, imageData.width, imageData.height);
+      if (code?.data) {
+        const token = code.data.trim();
+        document.getElementById('attendanceScannerToken').textContent = token;
+        setAttendanceScannerStatus('QR captured. Submitting now...', 'success');
+        attendanceScannerActive = false;
+        stopAttendanceScanner();
+        submitScannedAttendance(token);
+        return;
+      }
+
+      requestAnimationFrame(() => tickAttendanceScanner(video, canvas));
+    }
+
+    async function studentSignOut(attId, btn){
+      if(!attId) return;
+      if(!confirm('Sign out from this session?')) return;
+      const csr = document.cookie.match('(^|;)\s*csrftoken\s*=\s*([^;]+)')?.pop();
+      try{
+        btn.disabled = true;
+        const r = await fetch(`/api/sessions/sign-out/attendance/${attId}/`, {method:'POST', headers:{'X-CSRFToken':csr}, credentials:'same-origin'});
+        if(!r.ok) throw r;
+        alert('Signed out successfully');
+        location.reload();
+      }catch(e){
+        console.error(e);
+        alert('Failed to sign out');
+        btn.disabled = false;
+      }
+    }
+
+    document.addEventListener('click', (ev)=>{
+      const btn = ev.target.closest('.studentSignOutBtn'); if(!btn) return;
+      const attId = btn.dataset.attId; studentSignOut(attId, btn);
+    });
+    document.addEventListener('click', (ev) => {
+      const startBtn = ev.target.closest('#attendanceScannerStartBtn');
+      if (startBtn) {
+        startAttendanceScanner();
+        return;
+      }
+
+      const stopBtn = ev.target.closest('#attendanceScannerStopBtn');
+      if (stopBtn) {
+        stopAttendanceScanner();
+        setAttendanceScannerStatus('Scanner stopped.', 'secondary');
+        return;
+      }
+
+      const submitBtn = ev.target.closest('#attendanceScannerSubmitBtn');
+      if (submitBtn) {
+        submitScannedAttendance(document.getElementById('attendanceScannerToken')?.textContent || '');
+      }
+    });
+    function renderHistoryChart() {
+      const dataNode = document.getElementById('studentRecentAttendanceData');
+      if (!dataNode) return;
+      const recentAttendance = JSON.parse(dataNode.textContent || '[]');
+      const labels = recentAttendance.map(item => item.submitted_at_display || item.submitted_at || '');
+      const verified = recentAttendance.map(item => item.is_verified ? 1 : 0);
+      const unverified = recentAttendance.map(item => item.is_verified ? 0 : 1);
+      const ctx = document.getElementById('studentHistoryChart')?.getContext('2d');
+      if (!ctx) return;
+      new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Verified',
+              data: verified,
+              borderColor: '#198754',
+              backgroundColor: 'rgba(25,135,84,0.12)',
+              fill: true,
+              tension: 0.3,
+            },
+            {
+              label: 'Unverified',
+              data: unverified,
+              borderColor: '#6c757d',
+              backgroundColor: 'rgba(108,117,125,0.08)',
+              fill: true,
+              tension: 0.3,
+            }
+          ],
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: {
+              beginAtZero: true,
+              max: 1,
+              ticks: { stepSize: 1 },
+            },
+          },
+          plugins: {
+            legend: { display: false },
+          },
+        },
+      });
+    }
+
+    window.addEventListener('load', renderHistoryChart);
+
+    // Session-start toasts: show a Bootstrap toast when a session starts within next 5 minutes
+    function checkSessionStarts(){
+      const node = document.getElementById('studentActiveSessionsData');
+      if(!node) return;
+      const sessions = JSON.parse(node.textContent || '[]');
+      const now = Date.now();
+      sessions.forEach(s => {
+        if(!s.started_at) return;
+        const start = new Date(s.started_at).getTime();
+        const delta = start - now;
+        if(delta > 0 && delta <= 5*60*1000){
+          // create toast
+          const toastEl = document.createElement('div');
+          toastEl.className = 'toast align-items-center text-bg-primary border-0 position-fixed';
+          toastEl.style.right = '20px';
+          toastEl.style.bottom = '20px';
+          toastEl.setAttribute('role','alert');
+          toastEl.innerHTML = `<div class="d-flex"><div class="toast-body">Session for ${s.course_code} starts in ${Math.ceil(delta/60000)} minute(s).</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+          document.body.appendChild(toastEl);
+          const bsToast = new bootstrap.Toast(toastEl, {delay:10000});
+          bsToast.show();
+        }
+      });
+    }
+    window.addEventListener('load', checkSessionStarts);
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

@@ -1,0 +1,615 @@
+{% extends 'base.html' %}
+{% block title %}Admin Manage{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+    <div>
+      <h1 class="h3 mb-0">Admin Management</h1>
+      <div class="text-muted">Departments, options, classes, courses, and users</div>
+    </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts:dashboard' %}">Dashboard</a>
+      <a class="btn btn-primary btn-sm" href="{% url 'accounts:explorer' %}">Explorer</a>
+      <form action="{% url 'accounts:logout' %}" method="post" class="d-inline">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Log out of admin management">Logout</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-4">
+    <div class="col-lg-3">
+      <div class="card h-100">
+        <div class="card-header fw-semibold">Department</div>
+        <div class="card-body">
+          <form id="departmentForm" class="mb-3">
+            <input type="hidden" id="departmentId">
+            <label class="form-label visually-hidden" for="departmentCode">Department code</label>
+            <div class="mb-2"><input id="departmentCode" class="form-control" placeholder="Code" required></div>
+            <label class="form-label visually-hidden" for="departmentName">Department name</label>
+            <div class="mb-2"><input id="departmentName" class="form-control" placeholder="Name" required></div>
+            <button class="btn btn-primary btn-sm" type="submit">Save Department</button>
+            <button class="btn btn-link btn-sm" type="button" id="departmentReset">Reset</button>
+          </form>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>Code</th><th>Name</th><th></th></tr></thead>
+              <tbody id="departmentRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-3">
+      <div class="card h-100">
+        <div class="card-header fw-semibold">Option</div>
+        <div class="card-body">
+          <form id="optionForm" class="mb-3">
+            <input type="hidden" id="optionId">
+            <label class="form-label visually-hidden" for="optionDepartment">Option department</label>
+            <div class="mb-2"><select id="optionDepartment" class="form-select" required></select></div>
+            <label class="form-label visually-hidden" for="optionCode">Option code</label>
+            <div class="mb-2"><input id="optionCode" class="form-control" placeholder="Code" required></div>
+            <label class="form-label visually-hidden" for="optionName">Option name</label>
+            <div class="mb-2"><input id="optionName" class="form-control" placeholder="Name" required></div>
+            <button class="btn btn-primary btn-sm" type="submit">Save Option</button>
+            <button class="btn btn-link btn-sm" type="button" id="optionReset">Reset</button>
+          </form>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>Code</th><th>Name</th><th></th></tr></thead>
+              <tbody id="optionRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-3">
+      <div class="card h-100">
+        <div class="card-header fw-semibold">Class</div>
+        <div class="card-body">
+          <form id="classForm" class="mb-3">
+            <input type="hidden" id="classId">
+            <label class="form-label visually-hidden" for="classOption">Class option</label>
+            <div class="mb-2"><select id="classOption" class="form-select" required></select></div>
+            <label class="form-label visually-hidden" for="className">Class name</label>
+            <div class="mb-2"><input id="className" class="form-control" placeholder="Name" required></div>
+            <button class="btn btn-primary btn-sm" type="submit">Save Class</button>
+            <button class="btn btn-link btn-sm" type="button" id="classReset">Reset</button>
+          </form>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>Name</th><th></th></tr></thead>
+              <tbody id="classRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-3">
+      <div class="card h-100">
+        <div class="card-header fw-semibold">Course</div>
+        <div class="card-body">
+          <form id="courseForm" class="mb-3">
+            <input type="hidden" id="courseId">
+            <label class="form-label visually-hidden" for="courseCode">Course code</label>
+            <div class="mb-2"><input id="courseCode" class="form-control" placeholder="Code" required></div>
+            <label class="form-label visually-hidden" for="courseName">Course name</label>
+            <div class="mb-2"><input id="courseName" class="form-control" placeholder="Name" required></div>
+            <label class="form-label visually-hidden" for="courseDescription">Course description</label>
+            <div class="mb-2"><input id="courseDescription" class="form-control" placeholder="Description"></div>
+            <label class="form-label visually-hidden" for="courseLecturer">Lecturer</label>
+            <div class="mb-2"><select id="courseLecturer" class="form-select" required></select></div>
+            <label class="form-label visually-hidden" for="courseClasses">Course classes</label>
+            <div class="mb-2"><select id="courseClasses" class="form-select" multiple style="min-height:100px"></select></div>
+            <div class="form-check mb-2">
+              <input class="form-check-input" type="checkbox" id="courseIsActive" checked>
+              <label class="form-check-label" for="courseIsActive">Active</label>
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit">Save Course</button>
+            <button class="btn btn-link btn-sm" type="button" id="courseReset">Reset</button>
+          </form>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>Code</th><th>Name</th><th>Lecturer</th><th>Classes</th><th>Sessions</th><th>Status</th><th></th></tr></thead>
+              <tbody id="courseRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-4">
+    <div class="col-12">
+      <div class="card">
+        <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+          <span>Course analytics and session timeline</span>
+          <small class="text-muted">Click a course row below to inspect its sessions</small>
+        </div>
+        <div class="card-body">
+          <div id="courseAnalyticsEmpty" class="text-muted">No course selected yet.</div>
+          <div id="courseAnalyticsPanel" style="display:none;">
+            <div class="row g-3 mb-3" id="courseSummaryCards"></div>
+            <div class="row g-3 mb-3">
+              <div class="col-lg-4">
+                <div class="card h-100 border-0 bg-light">
+                  <div class="card-body">
+                    <div class="fw-semibold mb-2">Course details</div>
+                    <div id="courseSummaryDetails" class="small"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-8">
+                <div class="card h-100 border-0 bg-light">
+                  <div class="card-body">
+                    <div class="fw-semibold mb-2">Session trend</div>
+                    <div class="small text-muted mb-2">Grouped by upcoming, active, completed, and expired sessions.</div>
+                    <div id="courseTrendBars" class="d-flex align-items-end gap-2 flex-wrap" style="min-height:120px;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="row g-3">
+              <div class="col-lg-3"><div class="card h-100"><div class="card-header bg-white fw-semibold">Upcoming</div><div class="card-body p-2" id="courseUpcomingList"></div></div></div>
+              <div class="col-lg-3"><div class="card h-100"><div class="card-header bg-white fw-semibold">Active</div><div class="card-body p-2" id="courseActiveList"></div></div></div>
+              <div class="col-lg-3"><div class="card h-100"><div class="card-header bg-white fw-semibold">Completed</div><div class="card-body p-2" id="courseCompletedList"></div></div></div>
+              <div class="col-lg-3"><div class="card h-100"><div class="card-header bg-white fw-semibold">Expired</div><div class="card-body p-2" id="courseExpiredList"></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-12">
+      <div class="card">
+        <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+          <span>User management</span>
+          <small class="text-muted">Add, edit, delete, or import many students at once</small>
+        </div>
+        <div class="card-body">
+          <div class="row g-3">
+            <div class="col-lg-5">
+              <form id="userForm" class="mb-3">
+                <input type="hidden" id="userId">
+                <div class="row g-2">
+                  <label class="form-label visually-hidden" for="userUsername">Username</label>
+                  <div class="col-md-6"><input id="userUsername" class="form-control" placeholder="Username" required></div>
+                  <label class="form-label visually-hidden" for="userPassword">Password</label>
+                  <div class="col-md-6"><input id="userPassword" class="form-control" placeholder="Password"></div>
+                  <label class="form-label visually-hidden" for="userFirstName">First name</label>
+                  <div class="col-md-6"><input id="userFirstName" class="form-control" placeholder="First name"></div>
+                  <label class="form-label visually-hidden" for="userLastName">Last name</label>
+                  <div class="col-md-6"><input id="userLastName" class="form-control" placeholder="Last name"></div>
+                  <label class="form-label visually-hidden" for="userEmail">Email</label>
+                  <div class="col-md-6"><input id="userEmail" type="email" class="form-control" placeholder="Email"></div>
+                  <label class="form-label visually-hidden" for="userRole">Role</label>
+                  <div class="col-md-6">
+                    <select id="userRole" class="form-select">
+                      <option value="STUDENT">Student</option>
+                      <option value="LECTURER">Lecturer</option>
+                      <option value="ADMIN">Admin</option>
+                    </select>
+                  </div>
+                  <label class="form-label visually-hidden" for="userDepartment">Department</label>
+                  <div class="col-12" id="userDepartmentWrap"><select id="userDepartment" class="form-select"></select></div>
+                  <label class="form-label visually-hidden" for="userClasses">Classes</label>
+                  <div class="col-12" id="userClassesWrap"><select id="userClasses" class="form-select" multiple style="min-height:120px"></select></div>
+                  <div class="col-12 form-check ms-2">
+                    <input class="form-check-input" type="checkbox" id="userActive" checked>
+                    <label class="form-check-label" for="userActive">Active account</label>
+                  </div>
+                </div>
+                <div class="mt-2">
+                  <button class="btn btn-primary btn-sm" type="submit">Save User</button>
+                  <button class="btn btn-link btn-sm" type="button" id="userReset">Reset</button>
+                </div>
+              </form>
+
+              <form id="csvImportForm" class="border rounded p-3 bg-light">
+                <label class="form-label fw-semibold">CSV import</label>
+                <input type="file" id="csvFile" class="form-control mb-2" accept=".csv" required>
+                <div class="small text-muted mb-2">Columns: username, password, role, email, first_name, last_name, department_id, class_ids</div>
+                <button class="btn btn-outline-primary btn-sm" type="submit">Import CSV</button>
+                <div id="csvImportStatus" class="small mt-2"></div>
+              </form>
+            </div>
+            <div class="col-lg-7">
+              <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                  <thead><tr><th>Username</th><th>Role</th><th>Assignment</th><th></th></tr></thead>
+                  <tbody id="userRows"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  departments: [],
+  options: [],
+  classes: [],
+  courses: [],
+  users: [],
+  edit: { department: null, option: null, classItem: null, course: null, user: null },
+};
+
+const byId = (id) => document.getElementById(id);
+
+function getCookie(name) {
+  const match = document.cookie.match('(^|;)\\s*' + name + '\\s*=\\s*([^;]+)');
+  return match ? match.pop() : '';
+}
+
+async function api(url, method = 'GET', body = null, isFormData = false) {
+  const options = { method, credentials: 'same-origin', headers: { 'X-CSRFToken': getCookie('csrftoken') } };
+  if (body) {
+    if (isFormData) {
+      options.body = body;
+    } else {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
+  }
+  const res = await fetch(url, options);
+  const contentType = res.headers.get('Content-Type') || '';
+  const payload = contentType.includes('application/json') ? await res.json() : null;
+  if (!res.ok) {
+    const message = payload?.detail || (payload && typeof payload === 'object' ? Object.values(payload).flat().join('; ') : 'Request failed');
+    throw new Error(message);
+  }
+  return payload;
+}
+
+function fillSelect(id, items, renderItem, placeholder) {
+  const select = byId(id);
+  if (!select) return;
+  select.innerHTML = '';
+  if (placeholder) select.insertAdjacentHTML('beforeend', `<option value="">${placeholder}</option>`);
+  items.forEach((item) => select.insertAdjacentHTML('beforeend', renderItem(item)));
+}
+
+function refreshAcademicSelects() {
+  fillSelect('optionDepartment', state.departments, (d) => `<option value="${d.id}">${d.code} - ${d.name}</option>`, 'Choose department');
+  fillSelect('classOption', state.options, (o) => `<option value="${o.id}">${o.code} - ${o.name}</option>`, 'Choose option');
+}
+
+function refreshUserSelects() {
+  fillSelect('userClasses', state.classes, (c) => `<option value="${c.id}">${c.name} - ${c.department}</option>`);
+  fillSelect('userDepartment', state.departments, (d) => `<option value="${d.id}">${d.code} - ${d.name}</option>`, 'Choose department');
+}
+
+function selectedCourseLecturer() {
+  return state.users.find((u) => String(u.id) === String(byId('courseLecturer')?.value));
+}
+
+function courseClassOptions(selectedIds = []) {
+  const lecturer = selectedCourseLecturer();
+  const departmentId = lecturer?.department_id || null;
+  const classes = departmentId ? state.classes.filter((c) => String(c.department_id) === String(departmentId)) : state.classes;
+  fillSelect('courseClasses', classes, (c) => `<option value="${c.id}"${selectedIds.includes(c.id) ? ' selected' : ''}>${c.department}/${c.option || ''} - ${c.name}</option>`);
+}
+
+function refreshCourseSelects() {
+  const lecturers = state.users.filter((u) => u.role === 'LECTURER' && u.department_id);
+  fillSelect('courseLecturer', lecturers, (u) => `<option value="${u.id}">${u.first_name || ''} ${u.last_name || ''} (${u.username}) - ${u.department?.code || 'No dept'}</option>`, 'Choose lecturer');
+  courseClassOptions();
+}
+
+function toggleUserAssignmentFields() {
+  const role = byId('userRole').value;
+  byId('userDepartmentWrap').style.display = role === 'LECTURER' || role === 'ADMIN' ? '' : 'none';
+  byId('userClassesWrap').style.display = role === 'STUDENT' ? '' : 'none';
+}
+
+function refreshRows() {
+  const deptBody = byId('departmentRows');
+  const optBody = byId('optionRows');
+  const classBody = byId('classRows');
+  const courseBody = byId('courseRows');
+  const userBody = byId('userRows');
+
+  deptBody.innerHTML = '';
+  state.departments.forEach((d) => {
+    deptBody.insertAdjacentHTML('beforeend', `<tr><td>${d.code}</td><td>${d.name}</td><td class="text-end"><button class="btn btn-sm btn-link edit-dept" data-id="${d.id}">Edit</button><button class="btn btn-sm btn-link text-danger delete-dept" data-id="${d.id}">Delete</button></td></tr>`);
+  });
+
+  optBody.innerHTML = '';
+  state.options.forEach((o) => {
+    const dept = state.departments.find((d) => d.id === o.department);
+    optBody.insertAdjacentHTML('beforeend', `<tr><td>${o.code}</td><td>${o.name}</td><td class="text-end"><button class="btn btn-sm btn-link edit-opt" data-id="${o.id}">Edit</button><button class="btn btn-sm btn-link text-danger delete-opt" data-id="${o.id}">Delete</button></td></tr>`);
+  });
+
+  classBody.innerHTML = '';
+  state.classes.forEach((c) => {
+    classBody.insertAdjacentHTML('beforeend', `<tr><td>${c.name}</td><td class="text-end"><button class="btn btn-sm btn-link edit-class" data-id="${c.id}">Edit</button><button class="btn btn-sm btn-link text-danger delete-class" data-id="${c.id}">Delete</button></td></tr>`);
+  });
+
+  courseBody.innerHTML = '';
+  state.courses.forEach((c) => {
+    const lecturer = c.lecturer_full_name || c.lecturer_username || '—';
+    const classes = (c.classes || []).map((cls) => `${cls.department}/${cls.option}/${cls.name}`).join('<br>') || '—';
+    const status = c.is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+    courseBody.insertAdjacentHTML('beforeend', `<tr class="course-row" data-id="${c.id}" style="cursor:pointer"><td>${c.code}</td><td>${c.name}<div class="small text-muted">${c.description || ''}</div></td><td>${lecturer}</td><td>${classes}</td><td>${c.sessions_count || 0}</td><td>${status}</td><td class="text-end"><button class="btn btn-sm btn-link edit-course" data-id="${c.id}">Edit</button><button class="btn btn-sm btn-link text-danger delete-course" data-id="${c.id}">Delete</button></td></tr>`);
+  });
+
+  userBody.innerHTML = '';
+  state.users.forEach((u) => {
+    const classNames = (u.classes || []).map((c) => c.name).join(', ');
+    const assignment = u.role === 'STUDENT' ? (classNames || '—') : (u.department ? `${u.department.code} - ${u.department.name}` : '—');
+    userBody.insertAdjacentHTML('beforeend', `<tr><td>${u.username}</td><td>${u.role}</td><td>${assignment}</td><td class="text-end"><button class="btn btn-sm btn-link edit-user" data-id="${u.id}">Edit</button><button class="btn btn-sm btn-link text-danger delete-user" data-id="${u.id}">Delete</button></td></tr>`);
+  });
+}
+
+function resetForm(prefix) {
+  state.edit[prefix] = null;
+}
+
+function clearDepartmentForm() { byId('departmentId').value = ''; byId('departmentCode').value = ''; byId('departmentName').value = ''; resetForm('department'); }
+function clearOptionForm() { byId('optionId').value = ''; byId('optionDepartment').value = ''; byId('optionCode').value = ''; byId('optionName').value = ''; resetForm('option'); }
+function clearClassForm() { byId('classId').value = ''; byId('classOption').value = ''; byId('className').value = ''; resetForm('classItem'); }
+function clearCourseForm() { byId('courseId').value = ''; byId('courseCode').value = ''; byId('courseName').value = ''; byId('courseDescription').value = ''; byId('courseLecturer').value = ''; byId('courseIsActive').checked = true; courseClassOptions(); resetForm('course'); }
+function clearUserForm() { byId('userId').value = ''; byId('userUsername').value = ''; byId('userPassword').value = ''; byId('userFirstName').value = ''; byId('userLastName').value = ''; byId('userEmail').value = ''; byId('userRole').value = 'STUDENT'; byId('userDepartment').value = ''; byId('userActive').checked = true; [...byId('userClasses').options].forEach((o) => o.selected = false); toggleUserAssignmentFields(); resetForm('user'); }
+
+function renderSessionGroup(targetId, sessions) {
+  const node = byId(targetId);
+  if (!node) return;
+  node.innerHTML = '';
+  if (!sessions.length) {
+    node.innerHTML = '<div class="text-muted small">No sessions</div>';
+    return;
+  }
+  sessions.forEach((session) => {
+    const badge = session.status === 'active' ? 'success' : session.status === 'upcoming' ? 'warning' : session.status === 'completed' ? 'primary' : 'secondary';
+    node.insertAdjacentHTML('beforeend', `
+      <div class="border rounded p-2 mb-2 bg-white">
+        <div class="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <div class="fw-semibold">${session.started_at || 'Unknown start'}</div>
+            <div class="small text-muted">Ends: ${session.expires_at || '-'}${session.closed_at ? ` • Closed: ${session.closed_at}` : ''}</div>
+          </div>
+          <span class="badge bg-${badge}">${session.status}</span>
+        </div>
+        <div class="small mt-2">Attendance: ${session.attendance_count} • Verified: ${session.verified_count} • Pending: ${session.pending_anchors}</div>
+      </div>
+    `);
+  });
+}
+
+function renderCourseAnalytics(payload) {
+  const empty = byId('courseAnalyticsEmpty');
+  const panel = byId('courseAnalyticsPanel');
+  if (empty) empty.style.display = 'none';
+  if (panel) panel.style.display = 'block';
+
+  const summary = payload.summary || {};
+  const course = payload.course || {};
+  const cards = byId('courseSummaryCards');
+  if (cards) {
+    cards.innerHTML = '';
+    [
+      ['Total sessions', summary.total_sessions || 0, 'primary'],
+      ['Upcoming', summary.upcoming_sessions || 0, 'warning'],
+      ['Active', summary.active_sessions || 0, 'success'],
+      ['Completed', summary.completed_sessions || 0, 'info'],
+      ['Attendance records', summary.attendance_count || 0, 'dark'],
+      ['Verified records', summary.verified_count || 0, 'secondary'],
+    ].forEach(([label, value, tone]) => {
+      cards.insertAdjacentHTML('beforeend', `
+        <div class="col-md-4 col-lg-2">
+          <div class="border rounded p-3 h-100 bg-white shadow-sm">
+            <div class="text-muted small">${label}</div>
+            <div class="fs-4 fw-bold text-${tone}">${value}</div>
+          </div>
+        </div>
+      `);
+    });
+  }
+
+  const details = byId('courseSummaryDetails');
+  if (details) {
+    const classSummary = (course.classes || []).map((cls) => `${cls.department}/${cls.option} - ${cls.name}`).join('<br>') || 'No classes assigned';
+    details.innerHTML = `
+      <div><strong>${course.code || ''}</strong> - ${course.name || ''}</div>
+      <div class="text-muted">${course.description || 'No description'}</div>
+      <div class="mt-2"><strong>Lecturer:</strong> ${course.lecturer_full_name || course.lecturer_username || 'Unassigned'}</div>
+      <div><strong>Enrolled students:</strong> ${course.enrolled_students_count || 0}</div>
+      <div class="mt-2"><strong>Assigned classes:</strong><br>${classSummary}</div>
+    `;
+  }
+
+  const groups = payload.groups || {};
+  renderSessionGroup('courseUpcomingList', groups.upcoming || []);
+  renderSessionGroup('courseActiveList', groups.active || []);
+  renderSessionGroup('courseCompletedList', groups.completed || []);
+  renderSessionGroup('courseExpiredList', groups.expired || []);
+
+  const trendBars = byId('courseTrendBars');
+  if (trendBars) {
+    const total = Math.max(summary.total_sessions || 0, 1);
+    const barDefs = [
+      ['Upcoming', summary.upcoming_sessions || 0, 'warning'],
+      ['Active', summary.active_sessions || 0, 'success'],
+      ['Completed', summary.completed_sessions || 0, 'info'],
+      ['Expired', summary.expired_sessions || 0, 'secondary'],
+    ];
+    trendBars.innerHTML = barDefs.map(([label, count, tone]) => {
+      const height = Math.max(24, Math.round((count / total) * 100) + 24);
+      return `<div class="text-center" style="width:90px"><div class="bg-${tone} rounded-top mx-auto" style="height:${height}px;width:60px"></div><div class="small mt-2">${label}<br><strong>${count}</strong></div></div>`;
+    }).join('');
+  }
+}
+
+async function loadCourseAnalytics(courseId) {
+  const payload = await api(`/api/sessions/admin/explorer/courses/${courseId}/sessions/`);
+  renderCourseAnalytics(payload);
+}
+
+async function loadAll() {
+  const [deps, opts, classes, courses, users] = await Promise.all([
+    api('/api/sessions/admin/departments/'),
+    api('/api/sessions/admin/options/'),
+    api('/api/sessions/admin/classes/'),
+    api('/api/sessions/courses/create/'),
+    api('/accounts/admin/users/manage/'),
+  ]);
+  state.departments = deps;
+  state.options = opts;
+  state.classes = classes;
+  state.courses = courses;
+  state.users = users;
+  refreshAcademicSelects();
+  refreshUserSelects();
+  refreshCourseSelects();
+  refreshRows();
+  hookRowActions();
+}
+
+byId('departmentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = { code: byId('departmentCode').value, name: byId('departmentName').value };
+  if (byId('departmentId').value) await api(`/api/sessions/admin/departments/${byId('departmentId').value}/`, 'PATCH', payload);
+  else await api('/api/sessions/admin/departments/', 'POST', payload);
+  clearDepartmentForm();
+  await loadAll();
+});
+byId('departmentReset').addEventListener('click', clearDepartmentForm);
+
+byId('optionForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = { department: byId('optionDepartment').value, code: byId('optionCode').value, name: byId('optionName').value };
+  if (byId('optionId').value) await api(`/api/sessions/admin/options/${byId('optionId').value}/`, 'PATCH', payload);
+  else await api('/api/sessions/admin/options/', 'POST', payload);
+  clearOptionForm();
+  await loadAll();
+});
+byId('optionReset').addEventListener('click', clearOptionForm);
+
+byId('classForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = { option: byId('classOption').value, name: byId('className').value };
+  if (byId('classId').value) await api(`/api/sessions/admin/classes/${byId('classId').value}/`, 'PATCH', payload);
+  else await api('/api/sessions/admin/classes/', 'POST', payload);
+  clearClassForm();
+  await loadAll();
+});
+byId('classReset').addEventListener('click', clearClassForm);
+
+byId('courseForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const classIds = [...byId('courseClasses').selectedOptions].map((o) => o.value);
+  const payload = {
+    code: byId('courseCode').value,
+    name: byId('courseName').value,
+    description: byId('courseDescription').value,
+    lecturer_id: byId('courseLecturer').value,
+    is_active: byId('courseIsActive').checked,
+    class_ids: classIds,
+  };
+  if (byId('courseId').value) await api(`/api/sessions/courses/${byId('courseId').value}/`, 'PATCH', payload);
+  else await api('/api/sessions/courses/create/', 'POST', payload);
+  clearCourseForm();
+  await loadAll();
+});
+byId('courseReset').addEventListener('click', clearCourseForm);
+byId('courseLecturer').addEventListener('change', () => courseClassOptions());
+
+byId('userForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const role = byId('userRole').value;
+  const classIds = [...byId('userClasses').selectedOptions].map((o) => o.value);
+  const payload = {
+    username: byId('userUsername').value,
+    password: byId('userPassword').value,
+    first_name: byId('userFirstName').value,
+    last_name: byId('userLastName').value,
+    email: byId('userEmail').value,
+    role,
+    is_active_account: byId('userActive').checked,
+    department_id: byId('userDepartment').value || null,
+    class_ids: role === 'STUDENT' ? classIds : [],
+  };
+  if (byId('userId').value) await api(`/accounts/admin/users/manage/${byId('userId').value}/`, 'PATCH', payload);
+  else await api('/accounts/admin/users/', 'POST', payload);
+  clearUserForm();
+  await loadAll();
+});
+byId('userReset').addEventListener('click', clearUserForm);
+byId('userRole').addEventListener('change', toggleUserAssignmentFields);
+
+byId('csvImportForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = byId('csvFile').files[0];
+  const formData = new FormData();
+  formData.append('file', file);
+  const statusNode = byId('csvImportStatus');
+  statusNode.textContent = 'Importing...';
+  try {
+    const result = await api('/accounts/admin/users/import-csv/', 'POST', formData, true);
+    statusNode.className = 'small mt-2 text-success';
+    statusNode.textContent = `Imported ${result.created_count} users${result.error_count ? `, ${result.error_count} rows had errors` : ''}.`;
+    await loadAll();
+  } catch (error) {
+    statusNode.className = 'small mt-2 text-danger';
+    statusNode.textContent = error.message;
+  }
+});
+
+function hookRowActions() {
+  document.querySelectorAll('.course-row').forEach((row) => row.addEventListener('click', () => loadCourseAnalytics(row.dataset.id)));
+  document.querySelectorAll('.edit-dept').forEach((btn) => btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const item = state.departments.find((d) => d.id === btn.dataset.id);
+    byId('departmentId').value = item.id; byId('departmentCode').value = item.code; byId('departmentName').value = item.name;
+  }));
+  document.querySelectorAll('.delete-dept').forEach((btn) => btn.addEventListener('click', async (event) => { event.stopPropagation(); if (confirm('Delete department?')) { await api(`/api/sessions/admin/departments/${btn.dataset.id}/`, 'DELETE'); await loadAll(); } }));
+
+  document.querySelectorAll('.edit-opt').forEach((btn) => btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const item = state.options.find((o) => o.id === btn.dataset.id);
+    byId('optionId').value = item.id; byId('optionDepartment').value = item.department; byId('optionCode').value = item.code; byId('optionName').value = item.name;
+  }));
+  document.querySelectorAll('.delete-opt').forEach((btn) => btn.addEventListener('click', async (event) => { event.stopPropagation(); if (confirm('Delete option?')) { await api(`/api/sessions/admin/options/${btn.dataset.id}/`, 'DELETE'); await loadAll(); } }));
+
+  document.querySelectorAll('.edit-class').forEach((btn) => btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const item = state.classes.find((c) => c.id === btn.dataset.id);
+    byId('classId').value = item.id; byId('classOption').value = item.option_id; byId('className').value = item.name;
+  }));
+  document.querySelectorAll('.delete-class').forEach((btn) => btn.addEventListener('click', async (event) => { event.stopPropagation(); if (confirm('Delete class?')) { await api(`/api/sessions/admin/classes/${btn.dataset.id}/`, 'DELETE'); await loadAll(); } }));
+
+  document.querySelectorAll('.edit-course').forEach((btn) => btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const item = state.courses.find((c) => c.id === btn.dataset.id);
+    byId('courseId').value = item.id; byId('courseCode').value = item.code; byId('courseName').value = item.name; byId('courseDescription').value = item.description || ''; byId('courseLecturer').value = item.lecturer_id || ''; byId('courseIsActive').checked = !!item.is_active;
+    courseClassOptions((item.classes || []).map((c) => c.id));
+  }));
+  document.querySelectorAll('.delete-course').forEach((btn) => btn.addEventListener('click', async (event) => { event.stopPropagation(); if (confirm('Delete course?')) { await api(`/api/sessions/courses/${btn.dataset.id}/`, 'DELETE'); await loadAll(); } }));
+
+  document.querySelectorAll('.edit-user').forEach((btn) => btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const item = state.users.find((u) => u.id === btn.dataset.id);
+    byId('userId').value = item.id; byId('userUsername').value = item.username; byId('userPassword').value = ''; byId('userFirstName').value = item.first_name || ''; byId('userLastName').value = item.last_name || ''; byId('userEmail').value = item.email || ''; byId('userRole').value = item.role || 'STUDENT'; byId('userActive').checked = !!item.is_active_account;
+    byId('userDepartment').value = item.department_id || '';
+    toggleUserAssignmentFields();
+    [...byId('userClasses').options].forEach((o) => o.selected = (item.classes || []).some((c) => c.id === o.value));
+  }));
+  document.querySelectorAll('.delete-user').forEach((btn) => btn.addEventListener('click', async (event) => { event.stopPropagation(); if (confirm('Delete user?')) { await api(`/accounts/admin/users/manage/${btn.dataset.id}/`, 'DELETE'); await loadAll(); } }));
+}
+
+window.addEventListener('DOMContentLoaded', async () => {
+  await loadAll();
+  toggleUserAssignmentFields();
+});
+</script>
+{% endblock %}

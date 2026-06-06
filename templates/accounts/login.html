@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Login</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 640px; margin: 40px auto; }
+    form { display: flex; flex-direction: column; gap: 8px; }
+    input { padding: 8px; font-size: 16px; }
+    button { padding: 10px; font-size: 16px; }
+    .error { color: red; }
+  </style>
+</head>
+<body>
+  <h1>Sign in</h1>
+  {% if messages %}
+    <ul>
+      {% for message in messages %}
+        <li class="error">{{ message }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  <form method="post">
+    {% csrf_token %}
+    <label>Username
+      <input type="text" name="username" required autofocus>
+    </label>
+    <label>Password
+      <input type="password" name="password" required>
+    </label>
+    <button type="submit">Sign in</button>
+  </form>
+
+  <p>
+    Use the admin account? <a href="/admin/">Open admin</a>
+  </p>
+</body>
+</html>

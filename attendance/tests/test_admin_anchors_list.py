@@ -1,0 +1,55 @@
+from django.test import TestCase
+from rest_framework.test import APIClient
+from django.contrib.auth import get_user_model
+from attendance.models import Course, Session as SessionModel, AttendanceRecord, BlockchainLog
+from django.utils import timezone
+import hashlib
+import uuid
+
+
+class AdminAnchorsListTest(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.admin = User.objects.create_user(username='admin', password='pass', role='ADMIN')
+        self.lect = User.objects.create_user(username='lect', password='pass', role='LECTURER')
+        self.student = User.objects.create_user(username='stu', password='pass', role='STUDENT')
+
+        self.course = Course.objects.create(code='T1', name='Test Course', lecturer=self.lect)
+        self.course.enrolled_students.add(self.student)
+
+        self.session = SessionModel.objects.create(
+            course=self.course,
+            lecturer=self.lect,
+            qr_token=str(uuid.uuid4()),
+            started_at=timezone.now(),
+            expires_at=timezone.now() + timezone.timedelta(minutes=30),
+            is_active=True,
+            location_lat=0.0,
+            location_lng=0.0,
+            location_radius_metres=100,
+        )
+
+        # create attendance record and a FAILED blockchain log
+        student_hash = hashlib.sha256(f'student:{self.student.id}'.encode()).hexdigest()
+        blockchain_payload = {'session_id': str(self.session.id), 'student_id_hash': student_hash, 'course_id': str(self.course.id)}
+        blockchain_hash = hashlib.sha256(str(blockchain_payload).encode()).hexdigest()
+
+        self.record = AttendanceRecord.objects.create(
+            student=self.student,
+            session=self.session,
+            course=self.course,
+            device_fingerprint='fp1',
+            location_lat=0.0,
+            location_lng=0.0,
+            blockchain_hash=blockchain_hash,
+        )
+        BlockchainLog.objects.create(attendance_record=self.record, status='FAILED', error_message='simulated')
+
+        self.client = APIClient()
+
+    def test_admin_can_list_pending_failed_anchors(self):
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.get('/api/sessions/admin/anchors/')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(any(d['attendance_id'] == str(self.record.id) for d in data))

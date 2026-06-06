@@ -1,0 +1,243 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container mt-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h3 class="mb-0">Admin Explorer</h3>
+    <form action="{% url 'accounts:logout' %}" method="post" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-outline-danger btn-sm">Logout</button>
+    </form>
+  </div>
+  <ul class="nav nav-pills mb-3" id="explorerTabs" role="tablist" aria-label="Explorer sections">
+    <li class="nav-item" role="presentation"><button class="nav-link active" id="tab-courses" data-bs-toggle="tab" type="button" aria-controls="panel-courses" aria-selected="true">Courses</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link" id="tab-users" data-bs-toggle="tab" type="button" aria-controls="panel-users" aria-selected="false">Users</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link" id="tab-lecturers" data-bs-toggle="tab" type="button" aria-controls="panel-lecturers" aria-selected="false">Lecturers</button></li>
+  </ul>
+      <div class="row g-3">
+    <div class="col-md-3">
+          <label class="form-label" for="explorerTree">Hierarchy</label>
+      <div id="explorerBreadcrumb" class="mb-2"></div>
+          <div id="explorerTree" class="list-group small" style="max-height:60vh;overflow:auto" aria-live="polite"></div>
+      <div class="small text-muted mt-2">Click a Class to filter courses and view sessions.</div>
+    </div>
+    <div class="col-md-9">
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label class="form-label" for="expDept">Department</label>
+          <select id="expDept" class="form-select"></select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="expOption">Option</label>
+          <select id="expOption" class="form-select"></select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="expClass">Class</label>
+          <select id="expClass" class="form-select"></select>
+        </div>
+      </div>
+
+      <div class="mt-3">
+        <button id="expLoad" class="btn btn-primary" type="button">Load Courses</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tabContent">
+    <div id="panel-courses">
+      <table class="table table-sm mt-3" id="expTable">
+    <thead>
+      <tr><th></th><th>Code</th><th>Name</th><th>Lecturer</th><th>Classes</th><th>Last Session</th><th>Attendance</th></tr>
+    </thead>
+    <tbody></tbody>
+      </table>
+    </div>
+
+    <div id="panel-users" style="display:none">
+      <table class="table table-sm mt-3" id="usersTable">
+        <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Classes</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div id="panel-lecturers" style="display:none">
+      <table class="table table-sm mt-3" id="lecturersTable">
+        <thead><tr><th>Username</th><th>Name</th><th>Courses</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <template id="sessionRowTpl">
+    <tr class="table-active session-row"><td colspan="7"></td></tr>
+  </template>
+</div>
+<script>
+function byId(id){return document.getElementById(id)}
+async function loadLists(){
+  const deps = await fetch('/api/sessions/admin/departments/', {credentials:'same-origin'}).then(r=>r.json());
+  const opts = await fetch('/api/sessions/admin/options/', {credentials:'same-origin'}).then(r=>r.json());
+  const classes = await fetch('/api/sessions/admin/classes/', {credentials:'same-origin'}).then(r=>r.json());
+  const dsel = byId('expDept'); dsel.innerHTML=''; dsel.insertAdjacentHTML('beforeend', `<option value="">All departments</option>`);
+  deps.forEach(d=> dsel.insertAdjacentHTML('beforeend', `<option value="${d.id}">${d.code} - ${d.name}</option>`));
+  const osel = byId('expOption'); osel.innerHTML=''; osel.insertAdjacentHTML('beforeend', `<option value="">All options</option>`);
+  opts.forEach(o=> osel.insertAdjacentHTML('beforeend', `<option value="${o.id}">${o.code} - ${o.name}</option>`));
+  const csel = byId('expClass'); csel.innerHTML=''; csel.insertAdjacentHTML('beforeend', `<option value="">All classes</option>`);
+  classes.forEach(c=> csel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${c.name} - ${c.department}</option>`));
+  // build hierarchical tree for left panel
+  buildTree(deps, opts, classes);
+}
+
+let explorerPath = [];
+function renderBreadcrumb(){
+  const bc = byId('explorerBreadcrumb'); if(!bc) return; bc.innerHTML='';
+  const nav = document.createElement('nav'); nav.setAttribute('aria-label','breadcrumb');
+  const ol = document.createElement('ol'); ol.className='breadcrumb small mb-1';
+  const homeLi = document.createElement('li'); homeLi.className='breadcrumb-item'; homeLi.innerHTML = `<a href="#" data-index="-1">All</a>`; ol.appendChild(homeLi);
+  explorerPath.forEach((p, idx)=>{
+    const li = document.createElement('li'); li.className='breadcrumb-item';
+    if(idx === explorerPath.length-1){ li.classList.add('active'); li.setAttribute('aria-current','page'); li.textContent = p.label; }
+    else { li.innerHTML = `<a href="#" data-index="${idx}">${p.label}</a>`; }
+    ol.appendChild(li);
+  });
+  nav.appendChild(ol);
+  const backBtn = document.createElement('button'); backBtn.className='btn btn-sm btn-outline-secondary ms-2'; backBtn.type='button'; backBtn.textContent='Back';
+  backBtn.addEventListener('click', ()=>{
+    if(explorerPath.length){ explorerPath.pop(); applyPathFilters(); } else { byId('expDept').value=''; byId('expOption').value=''; byId('expClass').value=''; loadCourses(); }
+  });
+  bc.appendChild(nav); bc.appendChild(backBtn);
+
+  // attach handlers
+  bc.querySelectorAll('a[data-index]').forEach(a=> a.addEventListener('click', (ev)=>{ ev.preventDefault(); const idx = parseInt(ev.target.dataset.index); explorerPath = explorerPath.slice(0, idx+1); applyPathFilters(); }));
+  const homeLink = bc.querySelector('a[data-index="-1"]'); if(homeLink) homeLink.addEventListener('click', (ev)=>{ ev.preventDefault(); explorerPath = []; byId('expDept').value=''; byId('expOption').value=''; byId('expClass').value=''; loadCourses(); });
+}
+
+function applyPathFilters(){
+  let dept=''; let opt=''; let cls='';
+  explorerPath.forEach(p=>{ if(p.type==='dept') dept = p.id; if(p.type==='option') opt = p.id; if(p.type==='class') cls = p.id; });
+  byId('expDept').value = dept || '';
+  byId('expOption').value = opt || '';
+  byId('expClass').value = cls || '';
+  renderBreadcrumb();
+  document.getElementById('tab-courses').click();
+  loadCourses();
+}
+
+function buildTree(deps, opts, classes){
+  const node = byId('explorerTree'); node.innerHTML='';
+  const optsByDept = {};
+  opts.forEach(o=>{ optsByDept[o.department] = optsByDept[o.department] || []; optsByDept[o.department].push(o); });
+  const classesByOption = {};
+  classes.forEach(c=>{ classesByOption[c.option] = classesByOption[c.option] || []; classesByOption[c.option].push(c); });
+
+  deps.forEach(d=>{
+    const dId = d.id;
+    const dItem = document.createElement('div'); dItem.className='list-group-item list-group-item-action'; dItem.style.cursor='pointer'; dItem.textContent = `${d.code} — ${d.name}`;
+    node.appendChild(dItem);
+    const optContainer = document.createElement('div'); optContainer.className='ms-2 mb-2'; optContainer.style.display='none';
+    node.appendChild(optContainer);
+    dItem.addEventListener('click', ()=>{ optContainer.style.display = optContainer.style.display === 'none' ? 'block' : 'none'; explorerPath = [{type:'dept', id:dId, label: d.code + ' — ' + d.name}]; renderBreadcrumb(); });
+    const deptOpts = optsByDept[dId] || [];
+    deptOpts.forEach(o=>{
+      const oItem = document.createElement('div'); oItem.className='list-group-item list-group-item-light'; oItem.style.cursor='pointer'; oItem.textContent = `${o.code} — ${o.name}`;
+      optContainer.appendChild(oItem);
+      const classContainer = document.createElement('div'); classContainer.className='ms-3'; classContainer.style.display='none';
+      optContainer.appendChild(classContainer);
+      oItem.addEventListener('click', ()=>{ classContainer.style.display = classContainer.style.display === 'none' ? 'block' : 'none'; explorerPath = [{type:'dept', id:dId, label: d.code + ' — ' + d.name},{type:'option', id:o.id, label: o.code + ' — ' + o.name}]; renderBreadcrumb(); });
+      const optsClasses = classesByOption[o.id] || [];
+      optsClasses.forEach(cl=>{
+        const cItem = document.createElement('div'); cItem.className='list-group-item list-group-item-light small'; cItem.style.cursor='pointer'; cItem.textContent = cl.name;
+        cItem.addEventListener('click', async ()=>{
+          explorerPath = [{type:'dept', id:dId, label: d.code + ' — ' + d.name},{type:'option', id:o.id, label: o.code + ' — ' + o.name},{type:'class', id:cl.id, label: cl.name}];
+          renderBreadcrumb();
+          byId('expDept').value = dId;
+          byId('expOption').value = o.id;
+          byId('expClass').value = cl.id;
+          document.getElementById('tab-courses').click();
+          await loadCourses();
+        });
+        classContainer.appendChild(cItem);
+      });
+    });
+  });
+}
+
+async function loadCourses(){
+  const params = new URLSearchParams();
+  const dept = byId('expDept').value; const opt = byId('expOption').value; const klass = byId('expClass').value;
+  if(dept) params.set('department', dept);
+  if(opt) params.set('option', opt);
+  if(klass) params.set('class', klass);
+  const url = '/api/sessions/admin/explorer/courses/?'+params.toString();
+  const data = await fetch(url, {credentials:'same-origin'}).then(r=>r.json());
+  const tbody = document.querySelector('#expTable tbody'); tbody.innerHTML='';
+  data.forEach(c=>{
+    const lecturer = c.lecturer ? (c.lecturer.full_name || c.lecturer.username) : '';
+    const classes = c.classes.map(cl=> cl.name + ' ('+cl.department+')').join(', ');
+    const last = c.last_session ? (c.last_session.is_active ? 'ACTIVE':'') + ' ' + (c.last_session.started_at || '') : '—';
+    const attendance = c.last_session ? `${c.last_session.attendance_count} (v:${c.last_session.verified_count} p:${c.last_session.pending_anchors})` : '—';
+    const rowId = `course-${c.id}`;
+    tbody.insertAdjacentHTML('beforeend', `<tr id="${rowId}"><td><button class="btn btn-sm btn-outline-secondary expandCourse" data-course="${c.id}">+</button></td><td>${c.code}</td><td>${c.name}</td><td>${lecturer}</td><td>${classes}</td><td>${last}</td><td>${attendance}</td></tr>`);
+  });
+
+  // bind expand handlers
+  document.querySelectorAll('.expandCourse').forEach(btn=> btn.addEventListener('click', async (ev)=>{
+    const courseId = ev.target.dataset.course;
+    const tr = document.getElementById(`course-${courseId}`);
+    // toggle existing session row
+    const next = tr.nextElementSibling;
+    if(next && next.classList && next.classList.contains('session-row')){
+      // remove
+      next.remove();
+      return;
+    }
+    // fetch sessions
+    const sess = await fetch(`/api/sessions/admin/explorer/courses/${courseId}/sessions/`, {credentials:'same-origin'}).then(r=>r.json());
+    const tpl = document.getElementById('sessionRowTpl');
+    const clone = tpl.content.cloneNode(true);
+    const td = clone.querySelector('td');
+    let html = `<div><strong>Sessions</strong><ul class="list-unstyled small">`;
+    if(!sess.length) html += '<li>No sessions</li>';
+    sess.forEach(s=>{
+      html += `<li><strong>${s.started_at || ''}</strong> - ${s.is_active?'<span class="text-success">ACTIVE</span>':''} &nbsp; Attendance: ${s.attendance_count} (v:${s.verified_count} p:${s.pending_anchors})`;
+      if(s.attendance_preview && s.attendance_preview.length){
+        html += `<ul>`;
+        s.attendance_preview.forEach(a=> html += `<li>${a.student__username} - ${a.submitted_at || ''} ${a.is_verified?'<span class="badge bg-success">V</span>':''}</li>`);
+        html += `</ul>`;
+      }
+      html += `</li>`;
+    });
+    html += `</ul></div>`;
+    td.innerHTML = html;
+    tr.parentNode.insertBefore(clone, tr.nextSibling);
+  }));
+}
+
+byId('expLoad').addEventListener('click', loadCourses);
+async function loadUsers(){
+  const data = await fetch('/accounts/explorer/api/users/', {credentials:'same-origin'}).then(r=>r.json());
+  const tbody = document.querySelector('#usersTable tbody'); tbody.innerHTML='';
+  data.forEach(u=>{
+    const name = (u.first_name||'') + ' ' + (u.last_name||'');
+    const classes = (u.classes||[]).map(c=> c.name + ' (' + (c.option__department__code||'') + ')').join(', ');
+    tbody.insertAdjacentHTML('beforeend', `<tr><td>${u.username}</td><td>${name}</td><td>${u.role}</td><td>${classes}</td></tr>`);
+  });
+}
+
+async function loadLecturers(){
+  const data = await fetch('/accounts/explorer/api/lecturers/', {credentials:'same-origin'}).then(r=>r.json());
+  const tbody = document.querySelector('#lecturersTable tbody'); tbody.innerHTML='';
+  data.forEach(l=>{
+    const name = (l.first_name||'') + ' ' + (l.last_name||'');
+    const courses = (l.courses||[]).map(c=> c.code + ' ' + c.name).join(', ');
+    tbody.insertAdjacentHTML('beforeend', `<tr><td>${l.username}</td><td>${name}</td><td>${courses}</td></tr>`);
+  });
+}
+
+// tab switching
+document.getElementById('tab-courses').addEventListener('click', ()=>{ document.getElementById('panel-courses').style.display='block'; document.getElementById('panel-users').style.display='none'; document.getElementById('panel-lecturers').style.display='none'; });
+document.getElementById('tab-users').addEventListener('click', async ()=>{ document.getElementById('panel-courses').style.display='none'; document.getElementById('panel-users').style.display='block'; document.getElementById('panel-lecturers').style.display='none'; await loadUsers(); });
+document.getElementById('tab-lecturers').addEventListener('click', async ()=>{ document.getElementById('panel-courses').style.display='none'; document.getElementById('panel-users').style.display='none'; document.getElementById('panel-lecturers').style.display='block'; await loadLecturers(); });
+
+window.addEventListener('DOMContentLoaded', async ()=>{ await loadLists(); });
+</script>
+{% endblock %}
