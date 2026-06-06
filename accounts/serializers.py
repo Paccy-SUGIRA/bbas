@@ -41,6 +41,10 @@ class AdminUserCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'class_ids': 'One or more classes were not found.'})
             attrs['department_id'] = None
         else:
+            if department_id:
+                from attendance.models import AcademicDepartment
+                if not AcademicDepartment.objects.filter(id=department_id).exists():
+                    raise serializers.ValidationError({'department_id': 'Department not found.'})
             attrs['class_ids'] = []
 
         return attrs

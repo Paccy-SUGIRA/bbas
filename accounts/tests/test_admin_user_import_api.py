@@ -13,8 +13,8 @@ class AdminUserImportAPITest(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.admin)
 
-        dep = AcademicDepartment.objects.create(code='SCI', name='Science')
-        opt = ProgramOption.objects.create(department=dep, code='SCI-CS', name='Computer Science')
+        self.dep = AcademicDepartment.objects.create(code='SCI', name='Science')
+        opt = ProgramOption.objects.create(department=self.dep, code='SCI-CS', name='Computer Science')
         self.cls = AcademicClass.objects.create(option=opt, name='2026 SCI-A')
 
     def test_csv_import_creates_students(self):
@@ -32,12 +32,14 @@ class AdminUserImportAPITest(TestCase):
     def test_manage_user_update_and_delete(self):
         User = get_user_model()
         user = User.objects.create_user(username='temp_student', password='pass1234', role='STUDENT')
-        patch = self.client.patch(f'/accounts/admin/users/manage/{user.id}/', {'first_name': 'Updated', 'role': 'LECTURER'}, format='json')
+        user.classes.add(self.cls)
+        patch = self.client.patch(f'/accounts/admin/users/manage/{user.id}/', {'first_name': 'Updated', 'role': 'LECTURER', 'department_id': str(self.dep.id)}, format='json')
         self.assertEqual(patch.status_code, 200)
 
         user.refresh_from_db()
         self.assertEqual(user.first_name, 'Updated')
         self.assertEqual(user.role, 'LECTURER')
+        self.assertEqual(user.department_id, self.dep.id)
 
         delete = self.client.delete(f'/accounts/admin/users/manage/{user.id}/')
         self.assertEqual(delete.status_code, 204)

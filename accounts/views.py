@@ -965,6 +965,8 @@ class AdminUsersAPI(APIView):
             if not classes.exists():
                 return Response({'class_ids': ['At least one class is required for students.']}, status=status.HTTP_400_BAD_REQUEST)
         else:
+            if department_id and not AcademicDepartment.objects.filter(id=department_id).exists():
+                return Response({'department_id': ['Department not found.']}, status=status.HTTP_400_BAD_REQUEST)
             user.department_id = department_id or None
         if 'password' in request.data and request.data.get('password'):
             user.set_password(request.data.get('password'))

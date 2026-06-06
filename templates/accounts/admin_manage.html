@@ -308,7 +308,7 @@ function refreshCourseSelects() {
 
 function toggleUserAssignmentFields() {
   const role = byId('userRole').value;
-  byId('userDepartmentWrap').style.display = role === 'LECTURER' || role === 'ADMIN' ? '' : 'none';
+  byId('userDepartmentWrap').style.display = role === 'LECTURER' ? '' : 'none';
   byId('userClassesWrap').style.display = role === 'STUDENT' ? '' : 'none';
 }
 
