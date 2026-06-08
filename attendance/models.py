@@ -77,8 +77,9 @@ class Session(models.Model):
     )
     
     # KEEP: Timebounds remain strict to filter active windows on dashboards
-    started_at = models.DateTimeField(help_text="Scheduled start time for the attendance session")
-    expires_at = models.DateTimeField(help_text="Scheduled expiration time for the session")
+    scheduled_started_at = models.DateTimeField(null=True, blank=True, help_text="Scheduled start time for the attendance session")
+    started_at = models.DateTimeField(null=True, blank=True, help_text="Actual start time when session was opened/anchored")
+    expires_at = models.DateTimeField(null=True, blank=True, help_text="Scheduled expiration time for the session")
     is_active = models.BooleanField(default=True, help_text="Is this session currently active?")
     
     # NEW FLAG: Tells the student submission endpoint whether the geofence baseline 
@@ -103,10 +104,11 @@ class Session(models.Model):
     class Meta:
         verbose_name = "Session"
         verbose_name_plural = "Sessions"
-        ordering = ['-started_at']
+        ordering = ['-scheduled_started_at']
 
     def __str__(self):
-        return f"{self.course.code} - {self.started_at.strftime('%Y-%m-%d %H:%M')} (Anchored: {self.is_anchored})"
+        start = self.scheduled_started_at or self.started_at
+        return f"{self.course.code} - {start.strftime('%Y-%m-%d %H:%M') if start else 'unscheduled'} (Anchored: {self.is_anchored})"
 
 
 class CourseSchedule(models.Model):

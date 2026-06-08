@@ -26,13 +26,14 @@ class StudentDashboardTest(TestCase):
             course=self.course,
             lecturer=self.lecturer,
             qr_token='student-token',
+            scheduled_started_at=started,
             started_at=started,
             expires_at=expires,
             location_lat=0.0,
             location_lng=0.0,
             location_radius_metres=100,
             requires_sign_out=True,
-            is_active=True,
+            is_anchored=True,
         )
         AttendanceRecord.objects.create(
             student=self.student,
@@ -88,20 +89,22 @@ class StudentDashboardTest(TestCase):
             course=class_course,
             lecturer=self.lecturer,
             qr_token='class-active-token',
+            scheduled_started_at=now,
             started_at=now,
             expires_at=now + timezone.timedelta(hours=1),
             location_lat=0.0,
             location_lng=0.0,
             location_radius_metres=100,
-            is_active=True,
+            is_anchored=True,
         )
         Session.objects.create(
             course=class_course,
             lecturer=self.lecturer,
             qr_token='class-upcoming-token',
+            scheduled_started_at=now + timezone.timedelta(hours=2),
             started_at=now + timezone.timedelta(hours=2),
             expires_at=now + timezone.timedelta(hours=3),
-            is_active=False,
+            is_anchored=False,
         )
 
         self.client.force_login(class_student)
@@ -141,12 +144,13 @@ class StudentDashboardTest(TestCase):
             course=class_course,
             lecturer=self.lecturer,
             qr_token='schedule-class-active-token',
+            scheduled_started_at=now,
             started_at=now,
             expires_at=now + timezone.timedelta(hours=1),
             location_lat=0.0,
             location_lng=0.0,
             location_radius_metres=100,
-            is_active=True,
+            is_anchored=True,
         )
 
         self.client.force_login(class_student)

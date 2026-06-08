@@ -15,7 +15,7 @@ class CustomUser(AbstractUser):
     role = models.CharField(
         max_length=10,
         choices=ROLE_CHOICES,
-        default='STUDENT',
+        default='ADMIN',
         help_text="User role in the system"
     )
     

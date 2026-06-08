@@ -32,7 +32,25 @@
     <style>
     @keyframes livepulse { 0%,100%{opacity:1} 50%{opacity:.2} }
     </style>
-    
+    <div class="card border-0 bg-light mb-4">
+      <div class="card-body py-2 px-3">
+        <div class="small text-muted">Logged in as</div>
+        <div class="fw-semibold">{{ student_profile.full_name }}</div>
+        <div class="small text-muted">
+          {% if student_profile.class_name %}
+            Class: <span class="fw-medium text-dark">{{ student_profile.class_name }}</span>
+            <br>
+            Option: <span class="fw-medium text-dark">{{ student_profile.option_code }} - {{ student_profile.option_name }}</span>
+            {% if student_profile.department_name %}
+              <br>Department: <span class="fw-medium text-dark">{{ student_profile.department_name }}</span>
+            {% endif %}
+          {% else %}
+            <span class="text-muted">No class assigned</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
     <div class="card mb-4" id="studentLiveCard">
       <div class="card-header bg-white d-flex align-items-center justify-content-between py-2">
         <span class="fw-semibold d-flex align-items-center gap-2">
@@ -189,12 +207,6 @@
               </div>
             </div>
           </div>
-        </div>
-      </div>
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
-      <div>
-        <h1 class="h3 mb-1">Student Dashboard</h1>
-        <div class="muted-label">Track your enrolled courses, current sessions, and attendance history.</div>
       </div>
     </div>
 
@@ -298,6 +310,47 @@
                 <li class="list-group-item px-0">Not enrolled in any courses</li>
               {% endfor %}
             </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-12">
+        <div class="card soft-card">
+          <div class="card-body">
+            <h2 class="h5 mb-3">Attendance Performance</h2>
+            <div class="small text-muted mb-3" id="studentAnalyticsError"></div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-4">
+                <div class="border rounded-3 p-3 bg-white h-100">
+                  <div class="muted-label">Overall attendance rate</div>
+                  <div class="display-6 fw-semibold text-primary" id="studentOverallRate">--</div>
+                  <div class="progress mt-2" style="height: 10px;">
+                    <div class="progress-bar" id="studentOverallProgress" role="progressbar" style="width: 0%"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-8">
+                <canvas id="studentCourseRatesChart" height="150"></canvas>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-sm align-middle">
+                <thead>
+                  <tr>
+                    <th>Course</th>
+                    <th>Sessions</th>
+                    <th>Score</th>
+                    <th>Rate</th>
+                    <th>Sessions detail</th>
+                  </tr>
+                </thead>
+                <tbody id="studentCourseRatesBody">
+                  <tr><td colspan="5" class="text-center text-muted">Loading...</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -648,6 +701,113 @@
       });
     }
     window.addEventListener('load', checkSessionStarts);
+
+    async function loadStudentAttendanceAnalytics() {
+      const overallRateEl = document.getElementById('studentOverallRate');
+      const overallProgressEl = document.getElementById('studentOverallProgress');
+      const bodyEl = document.getElementById('studentCourseRatesBody');
+      const errorEl = document.getElementById('studentAnalyticsError');
+      if (!overallRateEl || !bodyEl) {
+        console.warn('Attendance analytics elements not found in DOM');
+        return;
+      }
+      try {
+        const res = await fetch('/api/attendance/analytics/student/overall/', { credentials: 'same-origin' });
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+        }
+        const data = await res.json();
+        console.log('Student analytics data:', data);
+        const overallRate = data.overall_rate != null ? data.overall_rate.toFixed(2) + '%' : 'No data';
+        overallRateEl.textContent = overallRate;
+        const pct = data.overall_rate != null ? Math.max(0, Math.min(100, data.overall_rate)) : 0;
+        overallProgressEl.style.width = pct + '%';
+        overallProgressEl.className = 'progress-bar ' + (pct >= 75 ? 'bg-success' : pct >= 50 ? 'bg-warning' : 'bg-danger');
+
+        const courses = data.courses || [];
+        const courseCtx = document.getElementById('studentCourseRatesChart')?.getContext('2d');
+        if (courseCtx && courses.length) {
+          new Chart(courseCtx, {
+            type: 'bar',
+            data: {
+              labels: courses.map(c => c.course_code || c.course_name),
+              datasets: [{
+                label: 'Attendance rate (%)',
+                data: courses.map(c => c.rate != null ? c.rate : 0),
+                backgroundColor: 'rgba(25,135,84,0.75)',
+              }],
+            },
+            options: {
+              indexAxis: 'y',
+              responsive: true,
+              scales: { x: { beginAtZero: true, max: 100 } },
+              plugins: { legend: { display: false } },
+            },
+          });
+        } else if (courseCtx) {
+          courseCtx.canvas.parentElement.innerHTML = '<div class="text-center text-muted py-4">No attendance data to chart yet.</div>';
+        }
+
+        if (!courses.length) {
+          bodyEl.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No course attendance data available.</td></tr>';
+          if (errorEl) errorEl.textContent = '';
+          return;
+        }
+
+        bodyEl.innerHTML = courses.map(c => {
+          const rate = c.rate != null ? c.rate.toFixed(2) + '%' : '-';
+          const badge = c.rate == null ? 'bg-secondary' : c.rate >= 75 ? 'bg-success' : c.rate >= 50 ? 'bg-warning text-dark' : 'bg-danger';
+const rows = (c.sessions || []).map(s => {
+             const score = s.score != null ? s.score.toFixed(1) : '-';
+             const when = s.started_at ? new Date(s.started_at).toLocaleString() : '-';
+             const statusBadge = s.attendance_status === 'COMPLETE' ? 'bg-success' : 
+                                 s.attendance_status === 'PRESENT' ? 'bg-primary' :
+                                 s.attendance_status === 'PARTIAL' ? 'bg-warning text-dark' : 'bg-danger';
+             const statusLabel = s.attendance_status === 'COMPLETE' ? 'Complete' :
+                               s.attendance_status === 'PRESENT' ? 'Present' :
+                               s.attendance_status === 'PARTIAL' ? 'Partial' : 'Missed';
+             return `<tr><td colspan="3"><span class="badge ${statusBadge} status-pill">${statusLabel}</span></td><td>${score}</td><td>${when}</td></tr>`;
+           }).join('');
+          return `
+            <tr>
+              <td class="fw-semibold">${c.course_code} - ${c.course_name}</td>
+              <td>${c.total_sessions}</td>
+              <td>${c.score_sum != null ? c.score_sum.toFixed(1) : '-'}</td>
+              <td><span class="badge ${badge}">${rate}</span></td>
+              <td>
+                <button class="btn btn-sm btn-outline-secondary studentExpandSessionsBtn" data-course="${c.course_id}">Sessions</button>
+              </td>
+            </tr>
+            <tr class="studentSessionsRow" data-course="${c.course_id}" style="display:none;"><td colspan="5" class="p-0 border-0"><table class="table table-sm mb-0"><tbody>${rows}</tbody></table></td></tr>
+          `;
+        }).join('');
+        if (errorEl) errorEl.textContent = '';
+      } catch (e) {
+        console.error('Attendance analytics load error:', e);
+        if (errorEl) {
+          errorEl.textContent = 'Unable to load attendance statistics: ' + (e.message || e);
+        }
+        bodyEl.innerHTML = '<tr><td colspan="5" class="text-center text-danger">Failed to load attendance statistics.</td></tr>';
+      }
+    }
+
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.studentExpandSessionsBtn');
+      if (!btn) return;
+      const courseId = btn.dataset.course;
+      const row = document.querySelector(`.studentSessionsRow[data-course="${courseId}"]`);
+      if (!row) return;
+      const isHidden = row.style.display === 'none';
+      row.style.display = isHidden ? '' : 'none';
+      btn.textContent = isHidden ? 'Hide' : 'Sessions';
+    });
+
+    window.addEventListener('load', () => {
+      renderHistoryChart();
+      checkSessionStarts();
+      loadStudentAttendanceAnalytics();
+    });
   </script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 </body>

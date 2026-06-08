@@ -47,7 +47,7 @@ class LecturerDashboardE2ETest(StaticLiveServerTestCase):
 
         started = timezone.now()
         expires = started + timezone.timedelta(minutes=30)
-        self.session = Session.objects.create(course=self.course, lecturer=self.lecturer, qr_token='e2eq', started_at=started, expires_at=expires, location_lat=0.0, location_lng=0.0, location_radius_metres=100, requires_sign_out=True, is_active=True)
+        self.session = Session.objects.create(course=self.course, lecturer=self.lecturer, qr_token='e2eq', scheduled_started_at=started, started_at=started, expires_at=expires, location_lat=0.0, location_lng=0.0, location_radius_metres=100, requires_sign_out=True, is_anchored=True)
 
         self.att = AttendanceRecord.objects.create(student=self.student, session=self.session, course=self.course, device_fingerprint='fp', location_lat=0.0, location_lng=0.0, blockchain_hash='h')
 

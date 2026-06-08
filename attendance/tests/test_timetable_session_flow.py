@@ -26,8 +26,8 @@ class TimetableSessionFlowTest(TestCase):
             course=self.course,
             lecturer=self.lecturer,
             date=timezone.localdate(),
-            start_time=time(9, 0),
-            end_time=time(10, 0),
+            start_time=timezone.localtime(timezone.now()).time(),
+            end_time=timezone.localtime(timezone.now() + timedelta(hours=1)).time(),
             location_radius_metres=100,
         )
         self.admin_client = Client()
@@ -45,7 +45,7 @@ class TimetableSessionFlowTest(TestCase):
         self.assertIn(preview.status_code, (200, 201))
 
         session = Session.objects.get(course=self.course)
-        self.assertFalse(session.is_active)
+        self.assertFalse(session.is_anchored)
         self.assertIsNone(session.location_lat)
         self.assertIsNone(session.location_lng)
 
@@ -56,7 +56,7 @@ class TimetableSessionFlowTest(TestCase):
         }, format='json')
         self.assertEqual(open_resp.status_code, 200)
         session.refresh_from_db()
-        self.assertTrue(session.is_active)
+        self.assertTrue(session.is_anchored)
         self.assertIsNotNone(session.location_lat)
         self.assertIsNotNone(session.location_lng)
 
@@ -85,12 +85,13 @@ class TimetableSessionFlowTest(TestCase):
             course=self.course,
             lecturer=self.lecturer,
             qr_token='class-member-token',
+            scheduled_started_at=started,
             started_at=started,
             expires_at=started + timedelta(hours=1),
             location_lat=10.0,
             location_lng=20.0,
             location_radius_metres=100,
-            is_active=True,
+            is_anchored=True,
         )
 
         mark = self.student_client.post('/api/sessions/submit/', {
@@ -123,12 +124,13 @@ class TimetableSessionFlowTest(TestCase):
             course=self.course,
             lecturer=self.lecturer,
             qr_token='schedule-class-member-token',
+            scheduled_started_at=started,
             started_at=started,
             expires_at=started + timedelta(hours=1),
             location_lat=10.0,
             location_lng=20.0,
             location_radius_metres=100,
-            is_active=True,
+            is_anchored=True,
         )
 
         mark = self.student_client.post('/api/sessions/submit/', {

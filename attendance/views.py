@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 from io import BytesIO
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, transaction, models
 from django.db.models import Q
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
@@ -58,6 +58,126 @@ def _effective_course_classes(course):
 		if schedule.academic_class:
 			classes_by_id[str(schedule.academic_class.id)] = schedule.academic_class
 	return list(classes_by_id.values())
+
+
+_SESSION_SCORE = {'PRESENT': 1.0, 'COMPLETE': 1.0, 'PARTIAL': 0.5}
+
+
+def _session_score_for_student(session, student_id):
+	record = AttendanceRecord.objects.filter(session=session, student_id=student_id).first()
+	if not record:
+		return 0.0, 'MISSED'
+	if record.signed_out_at:
+		return 1.0, 'COMPLETE'
+	if session.requires_sign_out:
+		return 0.5, 'PARTIAL'
+	return 1.0, 'PRESENT'
+
+
+def _course_attendance_for_student(course, student_id):
+	sessions = list(course.sessions.all())
+	if not sessions:
+		return {'total_sessions': 0, 'score_sum': 0.0, 'rate': None, 'sessions': []}
+	total = 0
+	sessions_out = []
+	for s in sessions:
+		score, status = _session_score_for_student(s, student_id)
+		total += score
+		sessions_out.append({
+			'session_id': str(s.id),
+			'started_at': s.started_at.isoformat() if s.started_at else None,
+			'score': score,
+			'requires_sign_out': s.requires_sign_out,
+			'attendance_status': status,
+		})
+	rate = (total / (len(sessions) * 1.0)) * 100
+	return {'total_sessions': len(sessions), 'score_sum': total, 'rate': round(rate, 2), 'sessions': sessions_out}
+
+
+def _course_attendance_for_class(course, class_id):
+	students = CustomUser.objects.filter(
+		models.Q(classes__id=class_id) |
+		models.Q(enrolled_courses=course) |
+		models.Q(classes__courses=course),
+		role='STUDENT',
+	).distinct()
+	sessions = list(course.sessions.all())
+	total_slots = len(sessions) * students.count() if students.exists() and sessions else 0
+	score_sum = 0.0
+	student_summaries = []
+	for stu in students:
+		stu_total = 0.0
+		for s in sessions:
+			score, _ = _session_score_for_student(s, stu.id)
+			stu_total += score
+		score_sum += stu_total
+		rate = (stu_total / len(sessions)) * 100 if sessions else None
+		student_summaries.append({
+			'student_id': str(stu.id),
+			'username': stu.username,
+			'score_sum': stu_total,
+			'rate': round(rate, 2) if rate is not None else None,
+		})
+	class_rate = (score_sum / total_slots) * 100 if total_slots else None
+	return {
+		'course_id': str(course.id),
+		'course_code': course.code,
+		'course_name': course.name,
+		'class_id': str(class_id),
+		'total_students': students.count(),
+		'total_sessions': len(sessions),
+		'total_slots': total_slots,
+		'score_sum': score_sum,
+		'attendance_rate': round(class_rate, 2) if class_rate is not None else None,
+		'student_summaries': student_summaries,
+	}
+
+
+def _class_attendance_all_courses(class_id):
+	courses = Course.objects.filter(
+		models.Q(classes__id=class_id) | models.Q(schedules__academic_class_id=class_id)
+	).distinct()
+	course_summaries = []
+	all_score = 0.0
+	all_slots = 0
+	for c in courses:
+		summary = _course_attendance_for_class(c, class_id)
+		course_summaries.append(summary)
+		all_score += summary['score_sum']
+		all_slots += summary['total_slots']
+	overall = (all_score / all_slots) * 100 if all_slots else None
+	return {
+		'class_id': str(class_id),
+		'total_courses': courses.count(),
+		'total_slots': all_slots,
+		'score_sum': all_score,
+		'overall_rate': round(overall, 2) if overall is not None else None,
+		'courses': course_summaries,
+	}
+
+
+def _option_attendance(option_id):
+	classes = AcademicClass.objects.filter(option_id=option_id).select_related('option__department')
+	class_summaries = []
+	all_score = 0.0
+	all_slots = 0
+	for cls in classes:
+		summary = _class_attendance_all_courses(str(cls.id))
+		class_summaries.append(summary)
+		all_score += summary['score_sum']
+		all_slots += summary['total_slots']
+	overall = (all_score / all_slots) * 100 if all_slots else None
+	return {
+		'option_id': str(option_id),
+		'option_code': classes.first().option.code if classes.exists() else None,
+		'option_name': classes.first().option.name if classes.exists() else None,
+		'department_code': classes.first().option.department.code if classes.exists() else None,
+		'total_classes': classes.count(),
+		'total_slots': all_slots,
+		'score_sum': all_score,
+		'overall_rate': round(overall, 2) if overall is not None else None,
+		'classes': class_summaries,
+	}
 
 
 class BlockchainStatusView(APIView):
@@ -185,15 +305,17 @@ class OpenSessionView(APIView):
 			return Response({'detail': 'Valid location_lat and location_lng are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
 		now = timezone.now()
+		# Allow opening overdue sessions (lecturer late) but validate future sessions
+		if session.started_at and session.started_at.replace(microsecond=0) > now.replace(microsecond=0):
+			return Response({'detail': f'Session starts at {session.started_at.isoformat()}. Cannot open early.'}, status=status.HTTP_400_BAD_REQUEST)
 		session.location_lat = location_lat
 		session.location_lng = location_lng
 		session.location_radius_metres = location_radius_metres
 		session.is_active = True
-		if not session.started_at or session.started_at > now:
-			session.started_at = now
+		session.is_anchored = True
 		if not session.expires_at or session.expires_at < now:
-			session.expires_at = now + timedelta(minutes=15)
-		session.save(update_fields=['location_lat', 'location_lng', 'location_radius_metres', 'is_active', 'started_at', 'expires_at'])
+			session.expires_at = now + timedelta(minutes=40)
+		session.save(update_fields=['location_lat', 'location_lng', 'location_radius_metres', 'is_active', 'is_anchored', 'expires_at'])
 
 		return Response({
 			'detail': 'Session opened.',
@@ -274,7 +396,13 @@ class SignOutAttendanceView(APIView):
 		if record.signed_out_at:
 			return Response({'detail': 'Already signed out.', 'signed_out_at': record.signed_out_at}, status=status.HTTP_200_OK)
 
-		record.signed_out_at = timezone.now()
+		# Sign-out grace period: cap timestamp at session expires_at
+		session_expires = record.session.expires_at
+		now = timezone.now()
+		grace_end = session_expires + timedelta(minutes=10) if session_expires else None
+		if grace_end and now.replace(microsecond=0) > grace_end.replace(microsecond=0):
+			return Response({'detail': 'Sign-out period has expired.'}, status=status.HTTP_400_BAD_REQUEST)
+		record.signed_out_at = min(now, session_expires) if session_expires else now
 		record.save(update_fields=['signed_out_at'])
 
 		return Response({'attendance_id': str(record.id), 'signed_out_at': record.signed_out_at.isoformat()})
@@ -530,7 +658,13 @@ class SubmitAttendanceView(APIView):
 		if is_checkout_scan:
 			if not session.requires_sign_out or not session.checkout_qr_token:
 				return Response({'detail': 'Second scan is not enabled for this session.'}, status=status.HTTP_400_BAD_REQUEST)
-		elif not session.is_active or now > session.expires_at:
+			# Sign-out grace period: 10 minutes after expires_at, capped at session end time
+			grace_end = session.expires_at + timedelta(minutes=10)
+			if now.replace(microsecond=0) > grace_end.replace(microsecond=0):
+				return Response({'detail': 'Sign-out period has expired.'}, status=status.HTTP_400_BAD_REQUEST)
+		elif not session.is_active:
+			return Response({'detail': 'Session is not active.'}, status=status.HTTP_400_BAD_REQUEST)
+		elif session.expires_at and now.replace(microsecond=0) > session.expires_at.replace(microsecond=0):
 			return Response({'detail': 'Session has expired.'}, status=status.HTTP_400_BAD_REQUEST)
 
 		existing_fingerprint = getattr(request.user, 'device_fingerprint', None)
@@ -780,7 +914,7 @@ class AdminAnchorsListView(APIView):
 				'status': l.status,
 				'tx_hash': l.tx_hash,
 				'error_message': l.error_message,
-				'created_at': l.created_at.isoformat() if hasattr(l, 'created_at') else None,
+				'created_at': l.anchored_at.isoformat() if l.anchored_at else None,
 			})
 		return Response(out)
 
@@ -1019,12 +1153,11 @@ class AdminAnchorsMetricsView(APIView):
 		failed = BlockchainLog.objects.filter(status='FAILED').count()
 		success = BlockchainLog.objects.filter(status='SUCCESS').count()
 
-		# simple per-day counts for the last 7 days if created_at is available
-		# fall back to empty if field missing
+		# simple per-day counts for the last 7 days
 		try:
 			from django.db.models.functions import TruncDate
 			per_day_qs = (
-				BlockchainLog.objects.annotate(day=TruncDate('created_at'))
+				BlockchainLog.objects.annotate(day=TruncDate('anchored_at'))
 				.values('day')
 				.annotate(total=Count('id'))
 				.order_by('-day')[:7]
@@ -1034,3 +1167,142 @@ class AdminAnchorsMetricsView(APIView):
 			per_day = []
 
 		return Response({'total': total, 'pending': pending, 'failed': failed, 'success': success, 'per_day': per_day})
+
+
+class StudentCourseAttendanceView(APIView):
+	permission_classes = [IsAuthenticated]
+
+	def get(self, request, course_id):
+		course = get_object_or_404(Course, id=course_id)
+		user = request.user
+		if getattr(user, 'role', '') != 'STUDENT' or not _student_belongs_to_course(course, user):
+			return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+		data = _course_attendance_for_student(course, user.id)
+		return Response(data)
+
+
+class StudentOverallAttendanceView(APIView):
+	permission_classes = [IsAuthenticated]
+
+	def get(self, request):
+		user = request.user
+		if getattr(user, 'role', '') != 'STUDENT':
+			return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+		courses = Course.objects.filter(
+			models.Q(enrolled_students=user) | models.Q(classes__students=user) | models.Q(schedules__academic_class__students=user)
+		).distinct().select_related('lecturer').prefetch_related('classes__option__department')
+		overall_score = 0.0
+		overall_slots = 0
+		courses_out = []
+		for c in courses:
+			summary = _course_attendance_for_student(c, user.id)
+			overall_score += summary['score_sum']
+			overall_slots += summary['total_sessions']
+			courses_out.append({
+				'course_id': str(c.id),
+				'course_code': c.code,
+				'course_name': c.name,
+				'total_sessions': summary['total_sessions'],
+				'score_sum': summary['score_sum'],
+				'rate': summary['rate'],
+				'sessions': summary['sessions'],
+			})
+		overall_rate = (overall_score / overall_slots) * 100 if overall_slots else None
+		return Response({
+			'student_id': str(user.id),
+			'username': user.username,
+			'total_courses': courses.count(),
+			'total_slots': overall_slots,
+			'score_sum': overall_score,
+			'overall_rate': round(overall_rate, 2) if overall_rate is not None else None,
+			'courses': courses_out,
+		})
+
+
+class LecturerCourseClassAttendanceView(APIView):
+	permission_classes = [IsAuthenticated, IsLecturer]
+
+	def get(self, request, course_id, class_id):
+		course = get_object_or_404(Course, id=course_id)
+		if course.lecturer_id != request.user.id and getattr(request.user, 'role', '') != 'ADMIN':
+			return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+		from attendance.models import AcademicClass
+		if not AcademicClass.objects.filter(id=class_id).exists():
+			return Response({'detail': 'Class not found.'}, status=status.HTTP_404_NOT_FOUND)
+		data = _course_attendance_for_class(course, class_id)
+		return Response(data)
+
+
+class LecturerOverallAttendanceView(APIView):
+	permission_classes = [IsAuthenticated, IsLecturer]
+
+	def get(self, request):
+		courses = Course.objects.filter(lecturer=request.user).distinct().select_related('lecturer').prefetch_related('classes__option__department')
+		classes = AcademicClass.objects.filter(courses__lecturer=request.user).distinct()
+		overall_score = 0.0
+		overall_slots = 0
+		courses_out = []
+		for c in courses:
+			cls_summaries = []
+			for cls in _effective_course_classes(c):
+				summary = _course_attendance_for_class(c, str(cls.id))
+				cls_summaries.append(summary)
+				overall_score += summary['score_sum']
+				overall_slots += summary['total_slots']
+			c_score = sum(s['score_sum'] for s in cls_summaries)
+			c_slots = sum(s['total_slots'] for s in cls_summaries)
+			c_rate = (c_score / c_slots) * 100 if c_slots else None
+			courses_out.append({
+				'course_id': str(c.id),
+				'course_code': c.code,
+				'course_name': c.name,
+				'total_slots': c_slots,
+				'score_sum': c_score,
+				'rate': round(c_rate, 2) if c_rate is not None else None,
+				'classes': cls_summaries,
+			})
+		overall_rate = (overall_score / overall_slots) * 100 if overall_slots else None
+		return Response({
+			'lecturer_id': str(request.user.id),
+			'username': request.user.username,
+			'total_courses': courses.count(),
+			'total_classes': classes.count(),
+			'total_slots': overall_slots,
+			'score_sum': overall_score,
+			'overall_rate': round(overall_rate, 2) if overall_rate is not None else None,
+			'courses': courses_out,
+		})
+
+
+class AdminCourseClassAttendanceView(APIView):
+	permission_classes = [IsAuthenticated, IsAdmin]
+
+	def get(self, request, course_id, class_id):
+		course = get_object_or_404(Course, id=course_id)
+		from attendance.models import AcademicClass
+		if not AcademicClass.objects.filter(id=class_id).exists():
+			return Response({'detail': 'Class not found.'}, status=status.HTTP_404_NOT_FOUND)
+		data = _course_attendance_for_class(course, class_id)
+		return Response(data)
+
+
+class AdminClassAllCoursesAttendanceView(APIView):
+	permission_classes = [IsAuthenticated, IsAdmin]
+
+	def get(self, request, class_id):
+		from attendance.models import AcademicClass
+		if not AcademicClass.objects.filter(id=class_id).exists():
+			return Response({'detail': 'Class not found.'}, status=status.HTTP_404_NOT_FOUND)
+		data = _class_attendance_all_courses(class_id)
+		return Response(data)
+
+
+class AdminOptionAttendanceView(APIView):
+	permission_classes = [IsAuthenticated, IsAdmin]
+
+	def get(self, request, option_id):
+		from attendance.models import AcademicClass, ProgramOption
+		if not ProgramOption.objects.filter(id=option_id).exists():
+			return Response({'detail': 'Option not found.'}, status=status.HTTP_404_NOT_FOUND)
+		data = _option_attendance(option_id)
+		return Response(data)

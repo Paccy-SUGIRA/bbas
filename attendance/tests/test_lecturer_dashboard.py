@@ -19,24 +19,27 @@ class LecturerDashboardTest(TestCase):
             lecturer=self.lecturer,
             qr_token='checkin-token',
             checkout_qr_token='checkout-token',
+            scheduled_started_at=now,
             started_at=now,
             expires_at=now + timezone.timedelta(hours=1),
             location_lat=0.0,
             location_lng=0.0,
             location_radius_metres=100,
             requires_sign_out=True,
-            is_active=True,
+            is_anchored=True,
         )
         self.upcoming_session = Session.objects.create(
             course=self.course,
             lecturer=self.lecturer,
             qr_token='upcoming-token',
+            scheduled_started_at=now + timezone.timedelta(hours=2),
             started_at=now + timezone.timedelta(hours=2),
             expires_at=now + timezone.timedelta(hours=3),
             location_lat=None,
             location_lng=None,
             location_radius_metres=100,
             requires_sign_out=False,
+            is_anchored=False,
             is_active=False,
         )
         AttendanceRecord.objects.create(

@@ -17,9 +17,9 @@ class CourseScheduleAdmin(admin.ModelAdmin):
 
 @admin.register(Session)
 class SessionAdmin(admin.ModelAdmin):
-	list_display = ('id', 'course', 'lecturer', 'started_at', 'expires_at', 'is_active')
-	list_filter = ('is_active', 'course')
-	search_fields = ('qr_token',)
+    list_display = ('id', 'course', 'lecturer', 'scheduled_started_at', 'expires_at', 'is_anchored')
+    list_filter = ('is_anchored', 'course')
+    search_fields = ('qr_token',)
 
 
 @admin.register(AttendanceRecord)

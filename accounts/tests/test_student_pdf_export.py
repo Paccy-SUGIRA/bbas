@@ -17,9 +17,10 @@ class StudentPDFExportTest(TestCase):
             course=self.course,
             lecturer=self.lecturer,
             qr_token='qr-test-token',
+            scheduled_started_at=now,
             started_at=now,
             expires_at=now + timezone.timedelta(hours=1),
-            is_active=True,
+            is_anchored=True,
             location_lat=0.0,
             location_lng=0.0,
         )

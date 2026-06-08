@@ -9,4 +9,10 @@ class CustomUserAdmin(UserAdmin):
 	list_filter = ('role', 'is_active_account')
 	search_fields = ('username', 'email')
 	ordering = ('-registered_at',)
+	fieldsets = UserAdmin.fieldsets + (
+		('Role & Department', {'fields': ('role', 'department', 'device_fingerprint')}),
+	)
+	add_fieldsets = UserAdmin.add_fieldsets + (
+		('Role & Department', {'fields': ('role', 'department', 'device_fingerprint')}),
+	)
 

@@ -27,7 +27,7 @@ def test_playwright_sign_out(live_server):
 
     started = timezone.now()
     expires = started + timezone.timedelta(minutes=30)
-    session = Session.objects.create(course=course, lecturer=lecturer, qr_token='pwq', started_at=started, expires_at=expires, location_lat=0.0, location_lng=0.0, location_radius_metres=100, requires_sign_out=True, is_active=True)
+    session = Session.objects.create(course=course, lecturer=lecturer, qr_token='pwq', scheduled_started_at=started, started_at=started, expires_at=expires, location_lat=0.0, location_lng=0.0, location_radius_metres=100, requires_sign_out=True, is_anchored=True)
 
     att = AttendanceRecord.objects.create(student=student, session=session, course=course, device_fingerprint='fp', location_lat=0.0, location_lng=0.0, blockchain_hash='h')
 

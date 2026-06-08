@@ -25,6 +25,13 @@ from .views import (
     AdminCourseCreateView,
     CourseSessionsByCourseView,
     course_detail_view,
+    StudentCourseAttendanceView,
+    StudentOverallAttendanceView,
+    LecturerCourseClassAttendanceView,
+    LecturerOverallAttendanceView,
+    AdminCourseClassAttendanceView,
+    AdminClassAllCoursesAttendanceView,
+    AdminOptionAttendanceView,
 )
 
 urlpatterns = [
@@ -55,4 +62,12 @@ urlpatterns = [
     path('admin/anchors/', AdminAnchorsListView.as_view(), name='admin_anchors'),
     path('admin/anchors/metrics/', AdminAnchorsListView.as_view(), name='admin_anchors_metrics'),
     path('admin/courses/assign-classes/', CourseAssignClassesView.as_view(), name='course_assign_classes'),
+    # ── Attendance statistics APIs ──
+    path('analytics/student/course/<uuid:course_id>/', StudentCourseAttendanceView.as_view(), name='analytics_student_course'),
+    path('analytics/student/overall/', StudentOverallAttendanceView.as_view(), name='analytics_student_overall'),
+    path('analytics/lecturer/course/<uuid:course_id>/class/<uuid:class_id>/', LecturerCourseClassAttendanceView.as_view(), name='analytics_lecturer_course_class'),
+    path('analytics/lecturer/overall/', LecturerOverallAttendanceView.as_view(), name='analytics_lecturer_overall'),
+    path('analytics/admin/course/<uuid:course_id>/class/<uuid:class_id>/', AdminCourseClassAttendanceView.as_view(), name='analytics_admin_course_class'),
+    path('analytics/admin/class/<uuid:class_id>/', AdminClassAllCoursesAttendanceView.as_view(), name='analytics_admin_class'),
+    path('analytics/admin/option/<uuid:option_id>/', AdminOptionAttendanceView.as_view(), name='analytics_admin_option'),
 ]

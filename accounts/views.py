@@ -319,19 +319,19 @@ def dashboard_view(request):
         Session.objects
         .filter(_student_session_q(request.user), closed_at__isnull=True, expires_at__gte=now)
         .filter(
-            models.Q(is_active=True, started_at__lte=now) |
-            models.Q(is_active=False, started_at__gte=now)
+            models.Q(is_anchored=True, scheduled_started_at__lte=now) |
+            models.Q(is_anchored=False, scheduled_started_at__gte=now)
         )
         .distinct()
         .select_related('course')
-        .order_by('started_at')
+        .order_by('scheduled_started_at')
     )
     active_sessions = []
     active_course_ids = set()
     active_count = 0
     upcoming_count = 0
     for sess in student_sessions_qs:
-        is_live = bool(sess.is_active and sess.started_at <= now <= sess.expires_at)
+        is_live = bool(sess.is_anchored and sess.scheduled_started_at and sess.expires_at and sess.scheduled_started_at <= now <= sess.expires_at)
         if is_live and sess.course_id:
             active_course_ids.add(str(sess.course_id))
         if is_live:
@@ -344,9 +344,9 @@ def dashboard_view(request):
             'course_id': str(sess.course_id) if sess.course_id else None,
             'course_code': sess.course.code if sess.course else None,
             'course_name': sess.course.name if sess.course else None,
-            'started_at': sess.started_at.isoformat() if sess.started_at else None,
+            'started_at': sess.scheduled_started_at.isoformat() if sess.scheduled_started_at else None,
             'expires_at': sess.expires_at.isoformat() if sess.expires_at else None,
-            'started_at_display': timezone.localtime(sess.started_at).strftime('%b %d, %Y, %I:%M %p') if sess.started_at else '-',
+            'started_at_display': timezone.localtime(sess.scheduled_started_at).strftime('%b %d, %Y, %I:%M %p') if sess.scheduled_started_at else '-',
             'expires_at_display': timezone.localtime(sess.expires_at).strftime('%b %d, %Y, %I:%M %p') if sess.expires_at else '-',
             'requires_sign_out': sess.requires_sign_out,
             'status_label': 'Active' if is_live else 'Upcoming',
@@ -367,11 +367,22 @@ def dashboard_view(request):
         'upcoming_sessions_count': upcoming_count,
     }
 
+    primary_class = AcademicClass.objects.filter(students=request.user).select_related('option__department').first()
+    student_profile = {
+        'full_name': request.user.get_full_name() or request.user.username,
+        'username': request.user.username,
+        'class_name': primary_class.name if primary_class else None,
+        'option_code': primary_class.option.code if primary_class and primary_class.option else None,
+        'option_name': primary_class.option.name if primary_class and primary_class.option else None,
+        'department_name': primary_class.option.department.name if primary_class and primary_class.option and primary_class.option.department else None,
+    }
+
     context = {
         'enrolled': enrolled,
         'recent_attendance': recent_attendance,
         'active_sessions': active_sessions,
         'student_summary': student_summary,
+        'student_profile': student_profile,
     }
     return render(request, 'accounts/dashboard_student.html', context)
 
@@ -709,8 +720,8 @@ class DashboardAPI(APIView):
                 'lecturers': lecturers,
                 'course_list': courses,
                 'recent_sessions': list(
-                    Session.objects.select_related('course', 'lecturer').order_by('-started_at')[:5].values(
-                        'id', 'course__name', 'lecturer__username', 'started_at', 'expires_at', 'is_active'
+                    Session.objects.select_related('course', 'lecturer').order_by('-scheduled_started_at')[:5].values(
+                        'id', 'course__name', 'lecturer__username', 'scheduled_started_at', 'expires_at', 'is_anchored'
                     )
                 ),
             }
@@ -720,16 +731,16 @@ class DashboardAPI(APIView):
             courses = Course.objects.filter(lecturer=request.user).values('id', 'code', 'name')
             active_session = Session.objects.filter(
                 lecturer=request.user,
-                is_active=True,
-                started_at__lte=now,
+                is_anchored=True,
+                scheduled_started_at__lte=now,
                 expires_at__gte=now,
             ).values('id', 'qr_token', 'checkout_qr_token', 'requires_sign_out').first()
             # If no time-windowed active session is found, fall back to any session marked active
             if not active_session:
                 active_session = Session.objects.filter(
                     lecturer=request.user,
-                    is_active=True,
-                ).order_by('-started_at').values('id', 'qr_token').first()
+                    is_anchored=True,
+                ).order_by('-scheduled_started_at').values('id', 'qr_token').first()
             lecturer_info = {'id': str(request.user.id), 'username': request.user.username, 'full_name': request.user.get_full_name()}
 
             # If there's an active session, include timestamps, enrolled students and current attendance
@@ -774,8 +785,8 @@ class DashboardAPI(APIView):
         # include any active sessions for student's enrolled courses so frontends can auto-show QR
         active_sessions = Session.objects.filter(
             _student_session_q(request.user),
-            is_active=True,
-            started_at__lte=now,
+            is_anchored=True,
+            scheduled_started_at__lte=now,
             expires_at__gte=now,
         ).distinct().values('id', 'qr_token', 'course_id')
         return Response({'enrolled': list(enrolled), 'recent_attendance': list(recent_attendance), 'active_sessions': list(active_sessions)})
@@ -793,12 +804,12 @@ class DashboardMetricsAPI(APIView):
             sessions = (
                 SessionModel.objects.filter(lecturer=request.user)
                 .select_related('course')
-                .order_by('-started_at')[:8]
+                .order_by('-scheduled_started_at')[:8]
             )
         elif role == 'ADMIN':
             sessions = (
                 SessionModel.objects.select_related('course')
-                .order_by('-started_at')[:8]
+                .order_by('-scheduled_started_at')[:8]
             )
         elif role == 'STUDENT':
             sessions = []
@@ -814,7 +825,7 @@ class DashboardMetricsAPI(APIView):
                 {
                     'session_id': str(s.id),
                     'course_code': s.course.code if s.course else None,
-                    'started_at': s.started_at.isoformat() if s.started_at else None,
+                    'started_at': s.scheduled_started_at.isoformat() if s.scheduled_started_at else None,
                     'attendance_count': total,
                     'verified_count': verified,
                     'pending_anchors': pending,
@@ -847,7 +858,7 @@ class DashboardMetricsAPI(APIView):
             for ss in reversed(recent_qs):
                 recent_series.append(AttendanceRecord.objects.filter(session=ss).count())
             # whether there's an active session now
-            active_session = SessionModel.objects.filter(course=c, is_active=True, started_at__lte=timezone.now(), expires_at__gte=timezone.now()).exists()
+            active_session = SessionModel.objects.filter(course=c, is_anchored=True, scheduled_started_at__lte=timezone.now(), expires_at__gte=timezone.now()).exists()
             per_course.append({
                 'course_id': str(c.id),
                 'course_name': c.name,
@@ -1077,7 +1088,7 @@ class LiveSessionsAPI(APIView):
 
         active_qs = (
             Session.objects
-            .filter(is_active=True, started_at__lte=now, expires_at__gte=now)
+            .filter(is_anchored=True, scheduled_started_at__lte=now, expires_at__gte=now)
             .select_related('course', 'lecturer')
             .order_by('expires_at')
         )
@@ -1091,8 +1102,8 @@ class LiveSessionsAPI(APIView):
                 'course_name': s.course.name if s.course else '—',
                 'course_id': str(s.course_id) if s.course_id else None,
                 'lecturer': (s.lecturer.get_full_name() or s.lecturer.username) if s.lecturer else '—',
-                'started_at': timezone.localtime(s.started_at).strftime('%H:%M'),
-                'expires_at': timezone.localtime(s.expires_at).strftime('%H:%M'),
+                'started_at': timezone.localtime(s.scheduled_started_at).strftime('%H:%M') if s.scheduled_started_at else '-',
+                'expires_at': timezone.localtime(s.expires_at).strftime('%H:%M') if s.expires_at else '-',
                 'present': present,
                 'enrolled': enrolled,
                 'pct': round((present / enrolled) * 100) if enrolled else 0,
@@ -1122,8 +1133,8 @@ class LiveSessionsAPI(APIView):
                     'slot': f"{sched.start_time.strftime('%H:%M')} – {sched.end_time.strftime('%H:%M')}",
                 })
 
-        closed_today = Session.objects.filter(started_at__date=today, is_active=False, closed_at__isnull=False).count()
-        upcoming_today = Session.objects.filter(started_at__date=today, started_at__gt=now, is_active=False).count()
+        closed_today = Session.objects.filter(scheduled_started_at__date=today, is_anchored=False, closed_at__isnull=False).count()
+        upcoming_today = Session.objects.filter(scheduled_started_at__date=today, scheduled_started_at__gt=now, is_anchored=False).count()
 
         return Response({
             'role': 'ADMIN',
@@ -1141,7 +1152,7 @@ class LiveSessionsAPI(APIView):
 
         active_session = (
             Session.objects
-            .filter(lecturer=user, is_active=True, started_at__lte=now, expires_at__gte=now)
+            .filter(lecturer=user, is_anchored=True, scheduled_started_at__lte=now, expires_at__gte=now)
             .select_related('course')
             .first()
         )
@@ -1150,13 +1161,13 @@ class LiveSessionsAPI(APIView):
             today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
             upcoming_qs = (
                 Session.objects
-                .filter(lecturer=user, is_active=False, closed_at__isnull=True)
+                .filter(lecturer=user, is_anchored=False, closed_at__isnull=True)
                 .filter(
-                    db_models.Q(started_at__gte=now) |
-                    db_models.Q(started_at__gte=today_start, expires_at__gte=now)
+                    db_models.Q(scheduled_started_at__gte=now) |
+                    db_models.Q(scheduled_started_at__gte=today_start, expires_at__gte=now)
                 )
                 .select_related('course')
-                .order_by('started_at')
+                .order_by('scheduled_started_at')
             )
             upcoming_list = []
             for u in upcoming_qs[:5]:
@@ -1165,9 +1176,9 @@ class LiveSessionsAPI(APIView):
                     'course_code': u.course.code if u.course else '—',
                     'course_name': u.course.name if u.course else '—',
                     'course_id': str(u.course_id) if u.course_id else None,
-                    'starts_at': timezone.localtime(u.started_at).strftime('%H:%M'),
-                    'expires_at': timezone.localtime(u.expires_at).strftime('%H:%M'),
-                    'overdue': u.started_at < now,
+                    'starts_at': timezone.localtime(u.scheduled_started_at).strftime('%H:%M') if u.scheduled_started_at else '—',
+                    'expires_at': timezone.localtime(u.expires_at).strftime('%H:%M') if u.expires_at else '—',
+                    'overdue': u.scheduled_started_at < now if u.scheduled_started_at else False,
                 })
             return Response({
                 'role': 'LECTURER',
@@ -1198,7 +1209,7 @@ class LiveSessionsAPI(APIView):
                 'blockchain_status': bc_status,
                 'signed_out': bool(att.signed_out_at),
             })
-        secs_remaining = max(0, int((active_session.expires_at - now).total_seconds()))
+        secs_remaining = max(0, int((active_session.expires_at - now).total_seconds())) if active_session.expires_at else 0
 
         return Response({
             'role': 'LECTURER',
@@ -1208,16 +1219,16 @@ class LiveSessionsAPI(APIView):
                 'course_code': active_session.course.code if active_session.course else '—',
                 'course_name': active_session.course.name if active_session.course else '—',
                 'course_id': str(active_session.course_id) if active_session.course_id else None,
-                'started_at': timezone.localtime(active_session.started_at).strftime('%H:%M'),
-                'expires_at': timezone.localtime(active_session.expires_at).strftime('%H:%M'),
+                'started_at': timezone.localtime(active_session.scheduled_started_at).strftime('%H:%M') if active_session.scheduled_started_at else '-',
+                'expires_at': timezone.localtime(active_session.expires_at).strftime('%H:%M') if active_session.expires_at else '-',
                 'secs_remaining': secs_remaining,
                 'present': present,
                 'enrolled': enrolled,
                 'pct': round((present / enrolled) * 100) if enrolled else 0,
                 'requires_sign_out': active_session.requires_sign_out,
                 'location_set': bool(active_session.location_lat and active_session.location_lng),
-                'feed': feed,
             },
+            'feed': feed,
             'upcoming': None,
             'upcoming_sessions': [],
         })
@@ -1225,27 +1236,27 @@ class LiveSessionsAPI(APIView):
     def _student_snapshot(self, user, now):
         open_qs = (
             Session.objects
-            .filter(_student_session_q(user), is_active=True, started_at__lte=now, expires_at__gte=now)
+            .filter(_student_session_q(user), is_anchored=True, scheduled_started_at__lte=now, expires_at__gte=now)
             .distinct()
             .select_related('course')
             .order_by('expires_at')
         )
         upcoming_qs = (
             Session.objects
-            .filter(_student_session_q(user), is_active=False, closed_at__isnull=True, started_at__gte=now)
+            .filter(_student_session_q(user), is_anchored=False, closed_at__isnull=True, scheduled_started_at__gte=now)
             .distinct()
             .select_related('course')
-            .order_by('started_at')[:5]
+            .order_by('scheduled_started_at')[:5]
         )
         sessions = []
         for s in open_qs:
             user_att = AttendanceRecord.objects.filter(session=s, student=user).first()
-            secs_remaining = max(0, int((s.expires_at - now).total_seconds()))
+            secs_remaining = max(0, int((s.expires_at - now).total_seconds())) if s.expires_at else 0
             sessions.append({
                 'id': str(s.id),
                 'course_code': s.course.code if s.course else '—',
                 'course_name': s.course.name if s.course else '—',
-                'expires_at': timezone.localtime(s.expires_at).strftime('%H:%M'),
+                'expires_at': timezone.localtime(s.expires_at).strftime('%H:%M') if s.expires_at else '—',
                 'secs_remaining': secs_remaining,
                 'checked_in': bool(user_att),
                 'signed_out': bool(getattr(user_att, 'signed_out_at', None)) if user_att else False,
@@ -1256,7 +1267,7 @@ class LiveSessionsAPI(APIView):
                 'id': str(s.id),
                 'course_code': s.course.code if s.course else '—',
                 'course_name': s.course.name if s.course else '—',
-                'starts_at': timezone.localtime(s.started_at).strftime('%H:%M') if s.started_at else '—',
+                'starts_at': timezone.localtime(s.scheduled_started_at).strftime('%H:%M') if s.scheduled_started_at else '—',
                 'expires_at': timezone.localtime(s.expires_at).strftime('%H:%M') if s.expires_at else '—',
             }
             for s in upcoming_qs
