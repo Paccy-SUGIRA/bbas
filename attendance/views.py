@@ -60,15 +60,27 @@ def _effective_course_classes(course):
 	return list(classes_by_id.values())
 
 
-_SESSION_SCORE = {'PRESENT': 1.0, 'COMPLETE': 1.0, 'PARTIAL': 0.5}
+def _session_duration_seconds(session):
+	if not session.started_at or not session.expires_at:
+		return 0.0
+	duration = (session.expires_at - session.started_at).total_seconds()
+	return max(0.0, duration)
 
 
 def _session_score_for_student(session, student_id):
 	record = AttendanceRecord.objects.filter(session=session, student_id=student_id).first()
+	duration = _session_duration_seconds(session)
+	if duration <= 0:
+		return 0.0, 'MISSED'
 	if not record:
 		return 0.0, 'MISSED'
 	if record.signed_out_at:
-		return 1.0, 'COMPLETE'
+		start = max(record.submitted_at, session.started_at) if record.submitted_at and session.started_at else record.submitted_at
+		end = min(record.signed_out_at, session.expires_at) if record.signed_out_at and session.expires_at else record.signed_out_at
+		covered = max(0.0, (end - start).total_seconds()) if start and end else 0.0
+		score = min(1.0, covered / duration) if duration else 0.0
+		status = 'COMPLETE' if score >= 1.0 else 'PARTIAL'
+		return score, status
 	if session.requires_sign_out:
 		return 0.5, 'PARTIAL'
 	return 1.0, 'PRESENT'
@@ -77,21 +89,110 @@ def _session_score_for_student(session, student_id):
 def _course_attendance_for_student(course, student_id):
 	sessions = list(course.sessions.all())
 	if not sessions:
-		return {'total_sessions': 0, 'score_sum': 0.0, 'rate': None, 'sessions': []}
-	total = 0
+		return {
+			'total_sessions': 0,
+			'total_seconds': 0.0,
+			'covered_seconds': 0.0,
+			'score_sum': 0.0,
+			'rate': None,
+			'sessions': [],
+		}
+	total_seconds = 0.0
+	covered_seconds = 0.0
+	score_sum = 0.0
 	sessions_out = []
 	for s in sessions:
 		score, status = _session_score_for_student(s, student_id)
-		total += score
+		duration = _session_duration_seconds(s)
+		total_seconds += duration
+		covered_seconds += score * duration
+		score_sum += score
 		sessions_out.append({
 			'session_id': str(s.id),
 			'started_at': s.started_at.isoformat() if s.started_at else None,
-			'score': score,
+			'score': round(score, 4),
 			'requires_sign_out': s.requires_sign_out,
 			'attendance_status': status,
 		})
-	rate = (total / (len(sessions) * 1.0)) * 100
-	return {'total_sessions': len(sessions), 'score_sum': total, 'rate': round(rate, 2), 'sessions': sessions_out}
+	rate = (covered_seconds / total_seconds) * 100 if total_seconds else None
+	return {
+		'total_sessions': len(sessions),
+		'total_seconds': round(total_seconds, 2),
+		'covered_seconds': round(covered_seconds, 2),
+		'score_sum': round(score_sum, 2),
+		'rate': round(rate, 2) if rate is not None else None,
+		'sessions': sessions_out,
+	}
+
+
+def _course_attendance_overall(course):
+	students = list(_course_students_for_attendance(course))
+	sessions = list(course.sessions.all())
+	total_seconds = sum(_session_duration_seconds(s) for s in sessions)
+	student_count = len(students)
+	total_slots = total_seconds * student_count if student_count and total_seconds else 0.0
+	covered_seconds = 0.0
+	score_sum = 0.0
+	for s in sessions:
+		duration = _session_duration_seconds(s)
+		for student in students:
+			score, _ = _session_score_for_student(s, student.id)
+			covered_seconds += score * duration
+			score_sum += score
+	attendance_rate = (covered_seconds / total_slots * 100) if total_slots else None
+	return {
+		'course_id': str(course.id),
+		'course_code': course.code,
+		'course_name': course.name,
+		'student_count': student_count,
+		'session_count': len(sessions),
+		'total_seconds': round(total_seconds, 2),
+		'total_slots': round(total_slots, 2),
+		'covered_seconds': round(covered_seconds, 2),
+		'score_sum': round(score_sum, 2),
+		'attendance_rate': round(attendance_rate, 2) if attendance_rate is not None else None,
+	}
+
+
+def _course_students_for_attendance(course):
+	return CustomUser.objects.filter(role='STUDENT').filter(
+		models.Q(enrolled_courses=course)
+		| models.Q(classes__courses=course)
+		| models.Q(classes__schedules__course=course)
+		| models.Q(classes__sessions__course=course)
+	).distinct()
+
+
+def _attendance_status_for_rate(rate):
+	if rate is None:
+		return {
+			'status': 'NO_DATA',
+			'status_label': 'No data',
+			'status_class': 'bg-secondary',
+		}
+	if rate >= 90:
+		return {
+			'status': 'EXCELLENT',
+			'status_label': 'Excellent',
+			'status_class': 'bg-success',
+		}
+	if rate >= 75:
+		return {
+			'status': 'GOOD',
+			'status_label': 'Good',
+			'status_class': 'bg-success',
+		}
+	if rate >= 60:
+		return {
+			'status': 'AT_RISK',
+			'status_label': 'At risk',
+			'status_class': 'bg-warning text-dark',
+		}
+	return {
+		'status': 'CRITICAL',
+		'status_label': 'Critical',
+		'status_class': 'bg-danger',
+	}
 
 
 def _course_attendance_for_class(course, class_id):
@@ -102,23 +203,30 @@ def _course_attendance_for_class(course, class_id):
 		role='STUDENT',
 	).distinct()
 	sessions = list(course.sessions.all())
-	total_slots = len(sessions) * students.count() if students.exists() and sessions else 0
+	total_seconds = sum(_session_duration_seconds(s) for s in sessions)
 	score_sum = 0.0
+	covered_sum = 0.0
 	student_summaries = []
 	for stu in students:
-		stu_total = 0.0
+		stu_score_sum = 0.0
+		stu_covered = 0.0
 		for s in sessions:
 			score, _ = _session_score_for_student(s, stu.id)
-			stu_total += score
-		score_sum += stu_total
-		rate = (stu_total / len(sessions)) * 100 if sessions else None
+			duration = _session_duration_seconds(s)
+			stu_score_sum += score
+			stu_covered += score * duration
+		score_sum += stu_score_sum
+		covered_sum += stu_covered
+		rate = (stu_covered / total_seconds) * 100 if total_seconds else None
 		student_summaries.append({
 			'student_id': str(stu.id),
 			'username': stu.username,
-			'score_sum': stu_total,
+			'score_sum': round(stu_score_sum, 2),
+			'covered_seconds': round(stu_covered, 2),
 			'rate': round(rate, 2) if rate is not None else None,
 		})
-	class_rate = (score_sum / total_slots) * 100 if total_slots else None
+	total_slots = total_seconds * students.count() if students.exists() and sessions else 0.0
+	class_rate = (covered_sum / total_slots) * 100 if total_slots else None
 	return {
 		'course_id': str(course.id),
 		'course_code': course.code,
@@ -126,8 +234,10 @@ def _course_attendance_for_class(course, class_id):
 		'class_id': str(class_id),
 		'total_students': students.count(),
 		'total_sessions': len(sessions),
-		'total_slots': total_slots,
-		'score_sum': score_sum,
+		'total_seconds': round(total_seconds, 2),
+		'total_slots': round(total_slots, 2),
+		'score_sum': round(score_sum, 2),
+		'covered_seconds': round(covered_sum, 2),
 		'attendance_rate': round(class_rate, 2) if class_rate is not None else None,
 		'student_summaries': student_summaries,
 	}
@@ -143,14 +253,14 @@ def _class_attendance_all_courses(class_id):
 	for c in courses:
 		summary = _course_attendance_for_class(c, class_id)
 		course_summaries.append(summary)
-		all_score += summary['score_sum']
+		all_score += summary['covered_seconds']
 		all_slots += summary['total_slots']
 	overall = (all_score / all_slots) * 100 if all_slots else None
 	return {
 		'class_id': str(class_id),
 		'total_courses': courses.count(),
 		'total_slots': all_slots,
-		'score_sum': all_score,
+		'covered_seconds': round(all_score, 2),
 		'overall_rate': round(overall, 2) if overall is not None else None,
 		'courses': course_summaries,
 	}
@@ -164,7 +274,7 @@ def _option_attendance(option_id):
 	for cls in classes:
 		summary = _class_attendance_all_courses(str(cls.id))
 		class_summaries.append(summary)
-		all_score += summary['score_sum']
+		all_score += summary['covered_seconds']
 		all_slots += summary['total_slots']
 	overall = (all_score / all_slots) * 100 if all_slots else None
 	return {
@@ -174,7 +284,7 @@ def _option_attendance(option_id):
 		'department_code': classes.first().option.department.code if classes.exists() else None,
 		'total_classes': classes.count(),
 		'total_slots': all_slots,
-		'score_sum': all_score,
+		'covered_seconds': round(all_score, 2),
 		'overall_rate': round(overall, 2) if overall is not None else None,
 		'classes': class_summaries,
 	}
@@ -313,9 +423,10 @@ class OpenSessionView(APIView):
 		session.location_radius_metres = location_radius_metres
 		session.is_active = True
 		session.is_anchored = True
+		session.requires_sign_out = True
 		if not session.expires_at or session.expires_at < now:
 			session.expires_at = now + timedelta(minutes=40)
-		session.save(update_fields=['location_lat', 'location_lng', 'location_radius_metres', 'is_active', 'is_anchored', 'expires_at'])
+		session.save(update_fields=['location_lat', 'location_lng', 'location_radius_metres', 'is_active', 'is_anchored', 'requires_sign_out', 'expires_at'])
 
 		return Response({
 			'detail': 'Session opened.',
@@ -565,6 +676,16 @@ class StartSessionView(APIView):
 		started_at = timezone.now()
 		expires_at = started_at + timedelta(minutes=data['duration_minutes'])
 
+		effective_classes = _effective_course_classes(course)
+		selected_class = None
+		academic_class_id = data.get('academic_class_id')
+		if academic_class_id:
+			selected_class = next((cls for cls in effective_classes if str(cls.id) == str(academic_class_id)), None)
+			if not selected_class:
+				return Response({'detail': 'Academic class not found or not associated with this course.'}, status=status.HTTP_400_BAD_REQUEST)
+		elif len(effective_classes) == 1:
+			selected_class = effective_classes[0]
+
 		session = SessionModel.objects.create(
 			course=course,
 			lecturer=course.lecturer,
@@ -575,7 +696,8 @@ class StartSessionView(APIView):
 			location_lat=data['location_lat'],
 			location_lng=data['location_lng'],
 			location_radius_metres=data['location_radius_metres'],
-			requires_sign_out=data.get('requires_sign_out', False),
+			requires_sign_out=data.get('requires_sign_out', True),
+			academic_class=selected_class,
 			is_active=True,
 		)
 
@@ -591,6 +713,8 @@ class StartSessionView(APIView):
 			'qr_code': qr_b64,
 			'expires_at': expires_at,
 			'requires_sign_out': session.requires_sign_out,
+			'academic_class_id': str(session.academic_class_id) if session.academic_class_id else None,
+			'academic_class_name': session.academic_class.name if session.academic_class else None,
 		})
 
 
@@ -706,7 +830,8 @@ class SubmitAttendanceView(APIView):
 			with transaction.atomic():
 				if is_checkout_scan:
 					record = existing_record
-					record.signed_out_at = now
+					# cap sign-out at session expiry (grace window already validated above)
+					record.signed_out_at = min(now, session.expires_at) if session.expires_at else now
 					record.save(update_fields=['signed_out_at'])
 				else:
 					record = AttendanceRecord.objects.create(
@@ -1196,8 +1321,9 @@ class StudentOverallAttendanceView(APIView):
 		courses_out = []
 		for c in courses:
 			summary = _course_attendance_for_student(c, user.id)
-			overall_score += summary['score_sum']
-			overall_slots += summary['total_sessions']
+			overall_score += summary['covered_seconds']
+			overall_slots += summary['total_seconds']
+			course_status = _attendance_status_for_rate(summary['rate'])
 			courses_out.append({
 				'course_id': str(c.id),
 				'course_code': c.code,
@@ -1205,9 +1331,13 @@ class StudentOverallAttendanceView(APIView):
 				'total_sessions': summary['total_sessions'],
 				'score_sum': summary['score_sum'],
 				'rate': summary['rate'],
+				'status': course_status['status'],
+				'status_label': course_status['status_label'],
+				'status_class': course_status['status_class'],
 				'sessions': summary['sessions'],
 			})
 		overall_rate = (overall_score / overall_slots) * 100 if overall_slots else None
+		overall_status = _attendance_status_for_rate(round(overall_rate, 2) if overall_rate is not None else None)
 		return Response({
 			'student_id': str(user.id),
 			'username': user.username,
@@ -1215,6 +1345,9 @@ class StudentOverallAttendanceView(APIView):
 			'total_slots': overall_slots,
 			'score_sum': overall_score,
 			'overall_rate': round(overall_rate, 2) if overall_rate is not None else None,
+			'overall_status': overall_status['status'],
+			'overall_status_label': overall_status['status_label'],
+			'overall_status_class': overall_status['status_class'],
 			'courses': courses_out,
 		})
 
@@ -1233,6 +1366,69 @@ class LecturerCourseClassAttendanceView(APIView):
 		return Response(data)
 
 
+class LecturerCourseAttendanceStudentsView(APIView):
+	permission_classes = [IsAuthenticated, IsLecturer]
+
+	def get(self, request, course_id):
+		course = get_object_or_404(Course, id=course_id)
+		if course.lecturer_id != request.user.id and getattr(request.user, 'role', '') != 'ADMIN':
+			return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+
+		students = list(_course_students_for_attendance(course))
+		student_summaries = []
+		for stu in students:
+			summary = _course_attendance_for_student(course, stu.id)
+			student_summaries.append({
+				'student_id': str(stu.id),
+				'username': stu.username,
+				'score_sum': summary['score_sum'],
+				'rate': summary['rate'],
+				'total_sessions': summary['total_sessions'],
+				'sessions': summary['sessions'],
+			})
+
+		active_session = course.sessions.filter(
+			is_active=True,
+			started_at__lte=timezone.now(),
+			expires_at__gte=timezone.now(),
+		).prefetch_related('attendance_records').first()
+		active_payload = None
+		if active_session:
+			records = {r.student_id: r for r in active_session.attendance_records.all()}
+			active_payload = {
+				'session_id': str(active_session.id),
+				'requires_sign_out': active_session.requires_sign_out,
+				'started_at': active_session.started_at.isoformat() if active_session.started_at else None,
+				'expires_at': active_session.expires_at.isoformat() if active_session.expires_at else None,
+				'students': [],
+			}
+			for stu in students:
+				score, status = _session_score_for_student(active_session, stu.id)
+				record = records.get(stu.id)
+				active_payload['students'].append({
+					'student_id': str(stu.id),
+					'username': stu.username,
+					'attendance_status': status,
+					'score': round(score, 4),
+					'submitted_at': record.submitted_at.isoformat() if record and record.submitted_at else None,
+					'signed_out_at': record.signed_out_at.isoformat() if record and record.signed_out_at else None,
+					'is_verified': record.is_verified if record else False,
+					'blockchain_hash': record.blockchain_hash if record else None,
+				})
+
+		course_summary = _course_attendance_overall(course)
+		return Response({
+			'course_id': str(course.id),
+			'course_code': course.code,
+			'course_name': course.name,
+			'student_count': len(students),
+			'session_count': len(course.sessions.all()),
+			'attendance_rate': course_summary.get('attendance_rate'),
+			'active_session': active_payload,
+			'student_summaries': student_summaries,
+		})
+
+
 class LecturerOverallAttendanceView(APIView):
 	permission_classes = [IsAuthenticated, IsLecturer]
 
@@ -1247,9 +1443,9 @@ class LecturerOverallAttendanceView(APIView):
 			for cls in _effective_course_classes(c):
 				summary = _course_attendance_for_class(c, str(cls.id))
 				cls_summaries.append(summary)
-				overall_score += summary['score_sum']
+				overall_score += summary['covered_seconds']
 				overall_slots += summary['total_slots']
-			c_score = sum(s['score_sum'] for s in cls_summaries)
+			c_score = sum(s['covered_seconds'] for s in cls_summaries)
 			c_slots = sum(s['total_slots'] for s in cls_summaries)
 			c_rate = (c_score / c_slots) * 100 if c_slots else None
 			courses_out.append({

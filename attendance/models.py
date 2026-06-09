@@ -97,7 +97,15 @@ class Session(models.Model):
         help_text="GPS validation radius in meters centered around the lecturer's device"
     )
     
-    requires_sign_out = models.BooleanField(default=False, help_text="Require students to scan out?")
+    academic_class = models.ForeignKey(
+        'AcademicClass',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='sessions',
+        help_text='Academic class/cohort for this session',
+    )
+    requires_sign_out = models.BooleanField(default=True, help_text="Require students to scan out?")
     created_at = models.DateTimeField(auto_now_add=True)
     closed_at = models.DateTimeField(null=True, blank=True, help_text="When session was manually closed")
 

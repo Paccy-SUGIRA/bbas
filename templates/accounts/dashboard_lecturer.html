@@ -90,13 +90,28 @@
                       </div>
                       <div>
                         <p class="mb-1"><strong>Session ID:</strong> {{ active_session.id }}</p>
-                        <p class="small-muted mb-1"><strong>Course:</strong> {{ active_session.course_id }}</p>
+                        <p class="small-muted mb-1"><strong>Course:</strong>
+                          {% if active_session.course %}
+                            {{ active_session.course.code }}
+                          {% else %}
+                            {{ active_session.course_id }}
+                          {% endif %}
+                        </p>
+                        <p class="small-muted mb-1"><strong>Class:</strong>
+                          {% if active_session.academic_class %}
+                            {{ active_session.academic_class.name }}
+                          {% else %}
+                            —
+                          {% endif %}
+                        </p>
                         <p class="small-muted mb-1"><strong>Starts:</strong> {{ active_session.started_at|date:"SHORT_DATETIME_FORMAT" }}</p>
                         <p class="small-muted mb-1"><strong>Expires:</strong> {{ active_session.expires_at|date:"SHORT_DATETIME_FORMAT" }}</p>
                         <p class="small-muted mb-1"><strong>Second scan:</strong> {% if active_session.requires_sign_out %}Enabled{% else %}Disabled{% endif %}</p>
+                        <p class="small-muted mb-1"><strong>Session rate:</strong> {% if active_session_summary.attendance_rate is not None %}{{ active_session_summary.attendance_rate }}%{% else %}&mdash;{% endif %}</p>
+                        <p class="small-muted mb-1"><strong>Expected students:</strong> {{ active_session_summary.expected_students|default:'—' }}</p>
                         <div class="mt-2">
                           <button id="closeBtn" class="btn btn-sm btn-danger" aria-label="Close session">Close Session</button>
-                          <button id="refreshAttendance" class="btn btn-sm btn-secondary" aria-label="Refresh attendance">Refresh Attendance</button>
+                          <button id="refreshAttendance" class="btn btn-sm btn-secondary" aria-label="Refresh Attendance">Refresh Attendance</button>
                           <button id="enableSecondScanBtn" class="btn btn-sm btn-outline-primary" aria-label="Enable second scan" {% if active_session.requires_sign_out %}disabled{% endif %}>
                             {% if active_session.requires_sign_out %}Second scan enabled{% else %}Enable second scan{% endif %}
                           </button>
@@ -161,6 +176,7 @@
                     <thead>
                       <tr>
                         <th>Course</th>
+                        <th>Class</th>
                         <th>Starts</th>
                         <th>Ends</th>
                         <th>Status</th>
@@ -174,6 +190,7 @@
                             <div class="fw-semibold">{{ session.course_code }}</div>
                             <div class="small-muted">{{ session.course_name }}</div>
                           </td>
+                          <td>{{ session.class_name|default:'—' }}</td>
                           <td>{{ session.started_at_display }}</td>
                           <td>{{ session.expires_at_display }}</td>
                           <td><span class="badge bg-{{ session.status_class }}">{{ session.status_label }}</span></td>
@@ -202,7 +219,7 @@
 
           <div class="card mt-3">
             <div class="card-body">
-              <h5 class="card-title">Per-course completion rate</h5>
+              <h5 class="card-title">Per-course attendance rate</h5>
               <canvas id="courseCompletionChart" height="120"></canvas>
             </div>
           </div>
@@ -218,11 +235,11 @@
               <div class="table-responsive">
                 <table class="table table-sm" id="courseTable">
                   <thead>
-                    <tr><th>Code</th><th>Name</th><th>Enrolled</th><th>Attendance %</th><th>Last Session</th><th>Trend</th><th>Actions</th></tr>
+                    <tr><th>Code</th><th>Name</th><th>Enrolled</th><th>Attendance Rate</th><th>Last Session</th><th>Trend</th><th>Actions</th></tr>
                   </thead>
                   <tbody>
                     {% for c in courses %}
-                      <tr data-course-id="{{ c.id }}" data-code="{{ c.code }}" data-name="{{ c.name }}"><td>{{ c.code }}</td><td><div class="fw-semibold d-flex align-items-center gap-2 flex-wrap">{{ c.name }}{% if c.has_active_session %}<span class="badge bg-success">Live</span>{% endif %}</div><div class="small-muted courseSummary">—</div></td><td>—</td><td>—</td><td>—</td><td><canvas class="sparkline" width="120" height="30"></canvas></td><td><div class="btn-group btn-group-sm" role="group" aria-label="Course actions"><a class="btn btn-primary" href="/api/sessions/courses/{{ c.id }}/detail/">Open attendance</a><button class="btn btn-outline-primary courseDetailsBtn">Details</button></div></td></tr>
+                      <tr data-course-id="{{ c.id }}" data-code="{{ c.code }}" data-name="{{ c.name }}"><td>{{ c.code }}</td><td><div class="fw-semibold d-flex align-items-center gap-2 flex-wrap">{{ c.name }}{% if c.has_active_session %}<span class="badge bg-success">Live</span>{% endif %}</div><div class="small-muted courseSummary">{{ c.attendance_summary|default:'—' }}</div></td><td>{{ c.enrolled_count|default:'—' }}</td><td>{% if c.attendance_rate is not None %}{{ c.attendance_rate }}%{% else %}&mdash;{% endif %}</td><td>{% if c.last_session_at %}{{ c.last_session_at|date:"SHORT_DATETIME_FORMAT" }}{% else %}&mdash;{% endif %}</td><td><canvas class="sparkline" width="120" height="30"></canvas></td><td><div class="btn-group btn-group-sm" role="group" aria-label="Course actions"><a class="btn btn-primary" href="/api/sessions/courses/{{ c.id }}/detail/">Open course</a><button class="btn btn-outline-primary courseDetailsBtn">Details</button></div></td></tr>
                     {% empty %}
                       <tr><td colspan="7" class="text-center small-muted">No courses assigned</td></tr>
                     {% endfor %}
@@ -413,7 +430,7 @@
 
         const perCourse = j.per_course||[];
         const courseLabels = perCourse.map(c => c.code);
-        const courseData = perCourse.map(c => c.attendance_rate == null ? 0 : Math.round(c.attendance_rate * 100));
+        const courseData = perCourse.map(c => c.attendance_rate == null ? 0 : Math.round(c.attendance_rate));
         const courseCtx = document.getElementById('courseCompletionChart')?.getContext('2d');
         if (courseCtx) {
           if (courseCompletionChart) courseCompletionChart.destroy();
@@ -422,7 +439,7 @@
             data: {
               labels: courseLabels,
               datasets: [{
-                label: 'Completion %',
+                label: 'Attendance rate %',
                 data: courseData,
                 backgroundColor: 'rgba(25,135,84,0.65)',
               }],
@@ -451,7 +468,7 @@
             const summaryNode = row.querySelector('.courseSummary');
             if (summaryNode) summaryNode.textContent = pc.attendance_summary || '—';
             cells[2].textContent = (pc.enrolled != null) ? pc.enrolled : '—';
-            cells[3].textContent = (pc.attendance_rate == null) ? '—' : Math.round((pc.attendance_rate || 0) * 100) + '%';
+            cells[3].textContent = (pc.attendance_rate == null) ? '—' : Math.round(pc.attendance_rate) + '%';
             cells[4].textContent = (pc.last_session_at ? new Date(pc.last_session_at).toLocaleString() : '—');
             const canvas = row.querySelector('canvas.sparkline');
             if (canvas && Array.isArray(pc.recent_series) && pc.recent_series.length) {
@@ -467,16 +484,15 @@
         });
 
           // attach details button handler (delegated)
-          document.querySelector('#courseTable')?.addEventListener('click', (ev)=>{
+          document.querySelector('#courseTable')?.addEventListener('click', async (ev)=>{
             const btn = ev.target.closest('.courseDetailsBtn'); if(!btn) return;
             const tr = btn.closest('tr'); if(!tr) return;
             const cid = tr.dataset.courseId || tr.dataset.code;
             const pc = perCourseMap[cid] || perCourseMap[tr.dataset.code];
             if(!pc) { showToast('Details not available','warning'); return; }
-            // populate modal
             document.getElementById('courseDetailsModalLabel').textContent = (pc.code||'') + ' ' + (tr.dataset.name||'');
             document.getElementById('courseDetailsEnrolled').textContent = pc.enrolled != null ? pc.enrolled : '—';
-            document.getElementById('courseDetailsRate').textContent = pc.attendance_rate==null ? '—' : Math.round(pc.attendance_rate*100)+'%';
+            document.getElementById('courseDetailsRate').textContent = pc.attendance_rate==null ? '—' : Math.round(pc.attendance_rate)+'%';
             document.getElementById('courseDetailsLast').textContent = pc.last_session_at ? new Date(pc.last_session_at).toLocaleString() : '—';
             document.getElementById('courseDetailsActive').textContent = pc.active_session ? 'Yes' : 'No';
             const openBtn = document.getElementById('openLastSessionBtn');
@@ -487,6 +503,41 @@
             } else {
               openBtn.style.display = 'none';
               openBtn.removeAttribute('href');
+            }
+            const courseDetailsActive = document.getElementById('courseDetailsActiveSession');
+            const activeBody = document.getElementById('courseDetailsActiveSessionBody');
+            const studentBody = document.getElementById('courseDetailsStudentBody');
+            studentBody.innerHTML = '<tr><td colspan="4" class="text-center small-muted">Loading student attendance…</td></tr>';
+            activeBody.innerHTML = '';
+            if(courseDetailsActive) courseDetailsActive.classList.add('d-none');
+            try {
+              const resp = await fetch(`/api/sessions/analytics/lecturer/course/${pc.course_id}/students/`);
+              if(!resp.ok) throw new Error('Failed to load attendance');
+              const data = await resp.json();
+              studentBody.innerHTML = '';
+              if(Array.isArray(data.student_summaries) && data.student_summaries.length){
+                data.student_summaries.forEach(stu => {
+                  const rate = stu.rate == null ? '—' : `${Math.round(stu.rate)}%`;
+                  const row = `<tr><td>${stu.username}</td><td>${stu.total_sessions}</td><td>${stu.score_sum}</td><td>${rate}</td></tr>`;
+                  studentBody.insertAdjacentHTML('beforeend', row);
+                });
+              } else {
+                studentBody.innerHTML = '<tr><td colspan="4" class="text-center small-muted">No students found for this course.</td></tr>';
+              }
+
+              if(data.active_session && Array.isArray(data.active_session.students) && data.active_session.students.length){
+                courseDetailsActive?.classList.remove('d-none');
+                activeBody.innerHTML = '';
+                data.active_session.students.forEach(stu => {
+                  const signedOut = stu.signed_out_at ? new Date(stu.signed_out_at).toLocaleString() : '—';
+                  const verified = stu.is_verified ? 'Yes' : 'No';
+                  const row = `<tr><td>${stu.username}</td><td>${stu.attendance_status}</td><td>${signedOut}</td><td>${verified}</td></tr>`;
+                  activeBody.insertAdjacentHTML('beforeend', row);
+                });
+              }
+            } catch (err) {
+              studentBody.innerHTML = '<tr><td colspan="4" class="text-center small-muted">Unable to load course attendance.</td></tr>';
+              console.error(err);
             }
             const seriesNode = document.getElementById('courseDetailsSeries'); seriesNode.innerHTML = '';
             if(Array.isArray(pc.recent_series) && pc.recent_series.length){
@@ -534,6 +585,29 @@
               <dt class="col-sm-4">Active session</dt><dd class="col-sm-8" id="courseDetailsActive">—</dd>
             </dl>
             <div id="courseDetailsSeries" class="mt-2">No recent sessions</div>
+            <div id="courseDetailsActiveSession" class="mt-4 d-none">
+              <h6 class="mb-2">Active session roster</h6>
+              <div class="small-muted mb-2">Live session student status for this course.</div>
+              <div class="table-responsive">
+                <table class="table table-sm mb-0">
+                  <thead>
+                    <tr><th>Student</th><th>Status</th><th>Signed out</th><th>Verified</th></tr>
+                  </thead>
+                  <tbody id="courseDetailsActiveSessionBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="mt-4">
+              <h6 class="mb-2">Course attendance by student</h6>
+              <div class="table-responsive">
+                <table class="table table-sm mb-0">
+                  <thead>
+                    <tr><th>Student</th><th>Sessions</th><th>Score</th><th>Attendance %</th></tr>
+                  </thead>
+                  <tbody id="courseDetailsStudentBody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
           <div class="modal-footer">
             <a id="openLastSessionBtn" class="btn btn-primary" role="button" style="display:none;">Open attendance</a>
@@ -566,7 +640,7 @@
             return;
           }
           wrap.innerHTML = `<div class="table-responsive"><table class="table table-sm align-middle mb-0">
-            <thead><tr><th>Course</th><th>Starts</th><th>Ends</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Course</th><th>Class</th><th>Starts</th><th>Ends</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>` +
             sessions.map(s => {
               const badge = s.overdue
@@ -575,6 +649,7 @@
               const openBtn = `<button class="btn btn-sm btn-success liveOpenBtn" data-session-id="${s.id}">Open</button>`;
               return `<tr>
                 <td><div class="fw-semibold">${s.course_code}</div><div class="text-muted small">${s.course_name}</div></td>
+                <td>${s.class_name || '—'}</td>
                 <td>${s.starts_at}</td>
                 <td>${s.expires_at}</td>
                 <td>${badge}</td>

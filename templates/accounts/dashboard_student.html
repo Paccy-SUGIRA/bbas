@@ -131,6 +131,7 @@
                   <div>
                     <span class="fw-semibold">${s.course_code}</span>
                     <span class="text-muted small ms-1">${s.course_name}</span>
+                    ${s.class_name ? `<div class="small text-muted">Class: ${s.class_name}</div>` : ''}
                     <div class="small text-muted mt-1">
                       Closes at ${s.expires_at} &nbsp;·&nbsp;
                       <span data-session-id="${s.id}"
@@ -145,6 +146,7 @@
                   <div>
                     <span class="fw-semibold">${s.course_code}</span>
                     <span class="text-muted small ms-1">${s.course_name}</span>
+                    ${s.class_name ? `<div class="small text-muted">Class: ${s.class_name}</div>` : ''}
                     <div class="small text-muted mt-1">Starts at ${s.starts_at} &nbsp;·&nbsp; closes at ${s.expires_at}</div>
                   </div>
                   <span class="badge bg-warning text-dark">Upcoming</span>
@@ -256,6 +258,9 @@
                       <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
                         <div>
                           <div class="fw-semibold">{{ session.course_code }} - {{ session.course_name }}</div>
+                          {% if session.class_name %}
+                            <div class="muted-label">Class: {{ session.class_name }}</div>
+                          {% endif %}
                           <div class="muted-label">Started {{ session.started_at_display }}</div>
                         </div>
                         <span class="badge bg-{{ session.status_class }} status-pill">{{ session.status_label }}</span>
@@ -326,6 +331,9 @@
                 <div class="border rounded-3 p-3 bg-white h-100">
                   <div class="muted-label">Overall attendance rate</div>
                   <div class="display-6 fw-semibold text-primary" id="studentOverallRate">--</div>
+                  <div class="mt-2">
+                    <span id="studentOverallStatus" class="badge bg-secondary">Loading status</span>
+                  </div>
                   <div class="progress mt-2" style="height: 10px;">
                     <div class="progress-bar" id="studentOverallProgress" role="progressbar" style="width: 0%"></div>
                   </div>
@@ -342,12 +350,13 @@
                     <th>Course</th>
                     <th>Sessions</th>
                     <th>Score</th>
+                    <th>Status</th>
                     <th>Rate</th>
                     <th>Sessions detail</th>
                   </tr>
                 </thead>
                 <tbody id="studentCourseRatesBody">
-                  <tr><td colspan="5" class="text-center text-muted">Loading...</td></tr>
+                  <tr><td colspan="6" class="text-center text-muted">Loading...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -626,6 +635,7 @@
         submitScannedAttendance(document.getElementById('attendanceScannerToken')?.textContent || '');
       }
     });
+    let studentHistoryChart = null;
     function renderHistoryChart() {
       const dataNode = document.getElementById('studentRecentAttendanceData');
       if (!dataNode) return;
@@ -635,7 +645,10 @@
       const unverified = recentAttendance.map(item => item.is_verified ? 0 : 1);
       const ctx = document.getElementById('studentHistoryChart')?.getContext('2d');
       if (!ctx) return;
-      new Chart(ctx, {
+      if (studentHistoryChart) {
+        studentHistoryChart.destroy();
+      }
+      studentHistoryChart = new Chart(ctx, {
         type: 'line',
         data: {
           labels,
@@ -673,8 +686,6 @@
         },
       });
     }
-
-    window.addEventListener('load', renderHistoryChart);
 
     // Session-start toasts: show a Bootstrap toast when a session starts within next 5 minutes
     function checkSessionStarts(){
@@ -721,9 +732,16 @@
         console.log('Student analytics data:', data);
         const overallRate = data.overall_rate != null ? data.overall_rate.toFixed(2) + '%' : 'No data';
         overallRateEl.textContent = overallRate;
+        const overallStatusEl = document.getElementById('studentOverallStatus');
         const pct = data.overall_rate != null ? Math.max(0, Math.min(100, data.overall_rate)) : 0;
         overallProgressEl.style.width = pct + '%';
-        overallProgressEl.className = 'progress-bar ' + (pct >= 75 ? 'bg-success' : pct >= 50 ? 'bg-warning' : 'bg-danger');
+        const statusClass = data.overall_status_class || (pct >= 75 ? 'bg-success' : pct >= 50 ? 'bg-warning' : 'bg-danger');
+        const statusLabel = data.overall_status_label || (data.overall_rate != null ? (pct >= 75 ? 'Good' : pct >= 50 ? 'At risk' : 'Critical') : 'No data');
+        if (overallStatusEl) {
+          overallStatusEl.textContent = statusLabel;
+          overallStatusEl.className = `badge ${statusClass}`;
+        }
+        overallProgressEl.className = 'progress-bar ' + statusClass;
 
         const courses = data.courses || [];
         const courseCtx = document.getElementById('studentCourseRatesChart')?.getContext('2d');
@@ -750,36 +768,39 @@
         }
 
         if (!courses.length) {
-          bodyEl.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No course attendance data available.</td></tr>';
+          bodyEl.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No course attendance data available.</td></tr>';
           if (errorEl) errorEl.textContent = '';
           return;
         }
 
         bodyEl.innerHTML = courses.map(c => {
           const rate = c.rate != null ? c.rate.toFixed(2) + '%' : '-';
-          const badge = c.rate == null ? 'bg-secondary' : c.rate >= 75 ? 'bg-success' : c.rate >= 50 ? 'bg-warning text-dark' : 'bg-danger';
-const rows = (c.sessions || []).map(s => {
-             const score = s.score != null ? s.score.toFixed(1) : '-';
-             const when = s.started_at ? new Date(s.started_at).toLocaleString() : '-';
-             const statusBadge = s.attendance_status === 'COMPLETE' ? 'bg-success' : 
-                                 s.attendance_status === 'PRESENT' ? 'bg-primary' :
-                                 s.attendance_status === 'PARTIAL' ? 'bg-warning text-dark' : 'bg-danger';
-             const statusLabel = s.attendance_status === 'COMPLETE' ? 'Complete' :
-                               s.attendance_status === 'PRESENT' ? 'Present' :
-                               s.attendance_status === 'PARTIAL' ? 'Partial' : 'Missed';
-             return `<tr><td colspan="3"><span class="badge ${statusBadge} status-pill">${statusLabel}</span></td><td>${score}</td><td>${when}</td></tr>`;
-           }).join('');
+          const defaultBadge = c.rate == null ? 'bg-secondary' : c.rate >= 75 ? 'bg-success' : c.rate >= 50 ? 'bg-warning text-dark' : 'bg-danger';
+          const statusBadge = c.status_class || defaultBadge;
+          const statusLabel = c.status_label || (c.rate != null ? (c.rate >= 75 ? 'Excellent' : c.rate >= 50 ? 'At risk' : 'Critical') : 'No data');
+          const rows = (c.sessions || []).map(s => {
+            const score = s.score != null ? s.score.toFixed(1) : '-';
+            const when = s.started_at ? new Date(s.started_at).toLocaleString() : '-';
+            const sessionStatusBadge = s.attendance_status === 'COMPLETE' ? 'bg-success' :
+                                       s.attendance_status === 'PRESENT' ? 'bg-primary' :
+                                       s.attendance_status === 'PARTIAL' ? 'bg-warning text-dark' : 'bg-danger';
+            const sessionStatusLabel = s.attendance_status === 'COMPLETE' ? 'Complete' :
+                                       s.attendance_status === 'PRESENT' ? 'Present' :
+                                       s.attendance_status === 'PARTIAL' ? 'Partial' : 'Missed';
+            return `<tr><td><span class="badge ${sessionStatusBadge} status-pill">${sessionStatusLabel}</span></td><td>${score}</td><td>${when}</td></tr>`;
+          }).join('');
           return `
             <tr>
-              <td class="fw-semibold">${c.course_code} - ${c.course_name}</td>
-              <td>${c.total_sessions}</td>
+              <td class="fw-semibold">${c.course_code || ''} - ${c.course_name || ''}</td>
+              <td>${c.total_sessions != null ? c.total_sessions : '-'}</td>
               <td>${c.score_sum != null ? c.score_sum.toFixed(1) : '-'}</td>
-              <td><span class="badge ${badge}">${rate}</span></td>
+              <td><span class="badge ${statusBadge}">${statusLabel}</span></td>
+              <td><span class="badge ${defaultBadge}">${rate}</span></td>
               <td>
                 <button class="btn btn-sm btn-outline-secondary studentExpandSessionsBtn" data-course="${c.course_id}">Sessions</button>
               </td>
             </tr>
-            <tr class="studentSessionsRow" data-course="${c.course_id}" style="display:none;"><td colspan="5" class="p-0 border-0"><table class="table table-sm mb-0"><tbody>${rows}</tbody></table></td></tr>
+            <tr class="studentSessionsRow" data-course="${c.course_id}" style="display:none;"><td colspan="6" class="p-0 border-0"><table class="table table-sm mb-0"><tbody>${rows}</tbody></table></td></tr>
           `;
         }).join('');
         if (errorEl) errorEl.textContent = '';
@@ -788,7 +809,7 @@ const rows = (c.sessions || []).map(s => {
         if (errorEl) {
           errorEl.textContent = 'Unable to load attendance statistics: ' + (e.message || e);
         }
-        bodyEl.innerHTML = '<tr><td colspan="5" class="text-center text-danger">Failed to load attendance statistics.</td></tr>';
+        bodyEl.innerHTML = '<tr><td colspan="6" class="text-center text-danger">Failed to load attendance statistics.</td></tr>';
       }
     }
 

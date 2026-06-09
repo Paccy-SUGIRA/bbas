@@ -69,7 +69,8 @@ class Command(BaseCommand):
                             location_lat=None,
                             location_lng=None,
                             location_radius_metres=slot.location_radius_metres or 100,
-                            requires_sign_out=False,
+                            academic_class=slot.academic_class,
+                            requires_sign_out=True,
                             is_active=False,
                         )
                     created += 1

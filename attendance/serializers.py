@@ -2,8 +2,8 @@ from rest_framework import serializers
 
 from accounts.models import CustomUser
 
-from .models import Course
-from .models import AcademicDepartment, ProgramOption, AcademicClass
+from .models import Course, AcademicClass
+from .models import AcademicDepartment, ProgramOption
 
 
 class AcademicDepartmentSerializer(serializers.ModelSerializer):
@@ -96,11 +96,12 @@ class CourseCreateSerializer(serializers.Serializer):
 
 class SessionCreateSerializer(serializers.Serializer):
     course_id = serializers.UUIDField()
+    academic_class_id = serializers.UUIDField(required=False, allow_null=True)
     duration_minutes = serializers.IntegerField(default=15, min_value=1)
     location_lat = serializers.FloatField()
     location_lng = serializers.FloatField()
     location_radius_metres = serializers.IntegerField(default=100)
-    requires_sign_out = serializers.BooleanField(required=False, default=False)
+    requires_sign_out = serializers.BooleanField(required=False, default=True)
 
     def validate_course_id(self, value):
         try:
@@ -109,6 +110,12 @@ class SessionCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError("Course not found")
         return value
 
+    def validate_academic_class_id(self, value):
+        if value is None:
+            return value
+        if not AcademicClass.objects.filter(id=value).exists():
+            raise serializers.ValidationError('Academic class not found')
+        return value
 
 class SubmitAttendanceSerializer(serializers.Serializer):
     qr_token = serializers.CharField(max_length=100)
