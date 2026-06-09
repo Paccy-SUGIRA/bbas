@@ -1,49 +1,351 @@
 {% extends 'base.html' %}
 {% block content %}
 <div class="container py-4">
-  <h4>Course Details</h4>
-  <div id="courseMeta">Loading...</div>
-  <div class="alert alert-info mt-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h4>{{ course.code }} — {{ course.name }}</h4>
+      <div class="small text-muted">{{ course.code }} • {{ student_summaries|length }} students enrolled • Sessions ({{ completed_sessions }}/{{ total_sessions }})</div>
+    </div>
+    <button id="exportCsvBtn" class="btn btn-sm btn-outline-primary">📥 Export to CSV</button>
+  </div>
+  <div id="courseMeta" style="display:none">Loading...</div>
+  <div class="alert alert-info" id="sessionAlert" style="display:none;">
     When you open a session, your browser will ask for location access. Choose <strong>Allow</strong> or <strong>Always allow</strong> for this site so future session openings do not keep prompting.
   </div>
-  <div class="row g-3 mt-2" id="courseSummaryRow">
-    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Sessions</div><div class="fs-4 fw-semibold" id="courseTotalSessions">—</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Active</div><div class="fs-4 fw-semibold text-success" id="courseActiveSessions">—</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Upcoming</div><div class="fs-4 fw-semibold text-warning" id="courseUpcomingSessions">—</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Attendance</div><div class="fs-4 fw-semibold" id="courseAttendanceSummary">—</div></div></div></div>
+  <div class="row g-3 mt-2 mb-3" id="courseSummaryRow">
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Total Students</div><div class="fs-5 fw-semibold">{{ student_summaries|length }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Sessions</div><div class="fs-5 fw-semibold">{{ completed_sessions }}/{{ total_sessions }}</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body"><div class="text-muted small">Overall Rate</div><div class="fs-5 fw-semibold">{% if course_summary.attendance_rate is not None %}{{ course_summary.attendance_rate }}%{% else %}—{% endif %}</div></div></div></div>
   </div>
-  <div class="card mt-3">
+  <div class="card mb-3">
     <div class="card-body">
-      <div id="openSessionNotice" class="alert alert-info d-none"></div>
+      <h6 class="card-title">Student Attendance Summary (Past Sessions: {{ completed_sessions }})</h6>
       <div class="table-responsive">
-        <table class="table table-sm" id="courseSessionsTable">
-          <thead><tr><th>Time</th><th>Status</th><th>Attendance</th><th>Verified</th><th>Actions</th></tr></thead>
-          <tbody></tbody>
+        <table class="table table-sm align-middle mb-0" id="studentAttendanceTable">
+          <thead>
+            <tr>
+              <th>Student</th>
+              {% for session in session_list %}
+                <th class="text-center small" title="{{ session.started_at|date:'Y-m-d H:i' }}">
+                  {{ session.started_at|date:'m/d H:i' }}
+                </th>
+              {% endfor %}
+              <th class="text-center">Overall Rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for student in student_summaries %}
+              <tr>
+                <td class="fw-semibold">{{ student.username }}</td>
+                {% for score in student.session_scores %}
+                  <td class="text-center small">
+                    {% if score.rate > 0 %}
+                      <span class="badge {% if score.rate >= 80 %}bg-success{% elif score.rate >= 60 %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ score.rate }}%</span>
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
+                {% endfor %}
+                <td class="text-center">
+                  {% if student.overall_rate is not None %}
+                    <strong class="{% if student.overall_rate >= 80 %}text-success{% elif student.overall_rate >= 60 %}text-warning{% else %}text-danger{% endif %}">{{ student.overall_rate }}%</strong>
+                  {% else %}
+                    <span class="text-muted">—</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="100" class="text-center text-muted">No students enrolled in this course.</td></tr>
+            {% endfor %}
+          </tbody>
         </table>
       </div>
     </div>
   </div>
+
+  <!-- Calendar View of Sessions -->
+  <div class="card mb-3">
+    <div class="card-body">
+      <h6 class="card-title">Sessions Calendar</h6>
+      <div id="sessionsCalendar" class="row g-2">
+        <!-- Calendar will be populated by JavaScript -->
+      </div>
+    </div>
+  </div>
+
+  <div class="card mt-3" id="sessionsCard" style="display:none;">
+    <div class="card-body">
+      <h6 class="card-title">All Sessions</h6>
+      <div id="openSessionNotice" class="alert alert-info d-none"></div>
+      <div class="table-responsive">
+        <div id="courseSessionsCalendar"></div>
+      </div>
+    </div>
+  </div>
 </div>
+
 <script>
   const courseId = '{{ course_id }}';
+  const sessionList = {{ session_list_data|safe }};
+  
+  function generateSessionsCalendar() {
+    const calendar = document.getElementById('sessionsCalendar');
+    if (!sessionList || sessionList.length === 0) {
+      calendar.innerHTML = '<div class="col-12"><p class="text-muted">No past sessions yet.</p></div>';
+      return;
+    }
+
+    const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const visibleWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+
+    function getMonday(date) {
+      const d = new Date(date);
+      const day = d.getDay();
+      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+      d.setDate(diff);
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+
+    function formatKey(date) {
+      return date.toISOString().slice(0, 10);
+    }
+
+    function formatLabel(date) {
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    const sessionsByDate = {};
+    let minDate = null;
+    let maxDate = null;
+
+    sessionList.forEach(session => {
+      const sessionDate = new Date(session.started_at);
+      const key = formatKey(sessionDate);
+      if (!sessionsByDate[key]) {
+        sessionsByDate[key] = [];
+      }
+      sessionsByDate[key].push(session);
+
+      if (!minDate || sessionDate < minDate) minDate = sessionDate;
+      if (!maxDate || sessionDate > maxDate) maxDate = sessionDate;
+    });
+
+    const rows = [];
+    let current = getMonday(minDate);
+    const endDate = getMonday(maxDate);
+
+    while (current <= endDate) {
+      const week = [];
+      for (let i = 1; i <= 5; i += 1) {
+        const day = new Date(current);
+        day.setDate(current.getDate() + i - 1);
+        const key = formatKey(day);
+        week.push({
+          date: day,
+          sessions: sessionsByDate[key] || [],
+          label: formatLabel(day),
+          weekday: weekdayNames[day.getDay()],
+        });
+      }
+      rows.push({ start: formatLabel(current), days: week });
+      current.setDate(current.getDate() + 7);
+    }
+
+    let html = '<div class="table-responsive"><table class="table table-bordered mb-0"><thead><tr><th class="text-center bg-light small">Week</th>';
+    visibleWeekdays.forEach(day => {
+      html += `<th class="text-center bg-light small">${day}</th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    rows.forEach(row => {
+      html += `<tr><td class="align-middle small"><strong>${row.start}</strong></td>`;
+      row.days.forEach(day => {
+        html += '<td class="align-top p-2" style="min-width:140px;">';
+        if (day.sessions.length === 0) {
+          html += `<div class="text-muted small">${day.label}</div>`;
+        } else {
+          html += `<div class="text-muted small mb-2">${day.label}</div>`;
+          day.sessions.forEach(s => {
+            const time = new Date(s.started_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+            const status = s.status || (s.is_finished ? 'Completed' : 'In progress');
+            const active = s.is_active ? ' <span class="badge bg-success">Active</span>' : '';
+            html += `<div class="mb-2 p-2 border rounded small"><strong>${time}</strong>${active}<br><span class="text-muted">${status}</span></div>`;
+          });
+        }
+        html += '</td>';
+      });
+      html += '</tr>';
+    });
+
+    html += '</tbody></table></div>';
+    calendar.innerHTML = html;
+  }
+  
+  function exportToCSV() {
+    const table = document.getElementById('studentAttendanceTable');
+    if (!table) return;
+    
+    const courseName = '{{ course.code }}';
+    const rows = [];
+    
+    // Build header row
+    const headerRow = ['Student'];
+    sessionList.forEach(session => {
+      headerRow.push(session.label || `${new Date(session.started_at).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit' })} ${new Date(session.started_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`);
+    });
+    headerRow.push('Overall Rate (%)');
+    rows.push(headerRow);
+    
+    // Extract student data
+    const tbody = table.querySelector('tbody');
+    if (tbody) {
+      tbody.querySelectorAll('tr').forEach(tr => {
+        const cells = tr.querySelectorAll('td');
+        if (cells.length > 0) {
+          const student = cells[0].textContent.trim();
+          const studentRow = [student];
+          
+          // Get per-session rates
+          for (let i = 1; i < cells.length - 1; i++) {
+            const cellText = cells[i].textContent.trim();
+            const rate = cellText.replace('%', '').replace(/[^0-9.]/g, '');
+            studentRow.push(rate || '');
+          }
+          
+          // Get overall rate (last cell)
+          const lastCell = cells[cells.length - 1].textContent.trim();
+          const overallRate = lastCell.replace('%', '').replace(/[^0-9.]/g, '');
+          studentRow.push(overallRate || '');
+          
+          rows.push(studentRow);
+        }
+      });
+    }
+    
+    const csv = rows.map(row => row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${courseName}_attendance_${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  
+  document.getElementById('exportCsvBtn').addEventListener('click', exportToCSV);
+  
+  function renderAllSessionsCalendar(sessions) {
+    const container = document.getElementById('courseSessionsCalendar');
+    if (!container) return;
+    if (!sessions || sessions.length === 0) {
+      container.innerHTML = '<div class="text-muted small p-3">No scheduled sessions available.</div>';
+      return;
+    }
+
+    const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const visibleWeekdays = [1, 2, 3, 4, 5];
+
+    function getMonday(date) {
+      const d = new Date(date);
+      const day = d.getDay();
+      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+      d.setDate(diff);
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+
+    function formatKey(date) {
+      return date.toISOString().slice(0, 10);
+    }
+
+    function formatLabel(date) {
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    const sessionsByDate = {};
+    let minDate = null;
+    let maxDate = null;
+
+    sessions.forEach(session => {
+      const d = new Date(session.started_at);
+      const key = formatKey(d);
+      if (!sessionsByDate[key]) sessionsByDate[key] = [];
+      sessionsByDate[key].push(session);
+      if (!minDate || d < minDate) minDate = d;
+      if (!maxDate || d > maxDate) maxDate = d;
+    });
+
+    const rows = [];
+    let current = getMonday(minDate);
+    const endDate = getMonday(maxDate);
+
+    while (current <= endDate) {
+      const week = [];
+      visibleWeekdays.forEach(dayIndex => {
+        const day = new Date(current);
+        day.setDate(current.getDate() + dayIndex - 1);
+        const key = formatKey(day);
+        week.push({
+          date: day,
+          sessions: sessionsByDate[key] || [],
+          label: formatLabel(day),
+        });
+      });
+      rows.push({ start: formatLabel(current), days: week });
+      current.setDate(current.getDate() + 7);
+    }
+
+    let html = '<table class="table table-bordered mb-0"><thead><tr><th class="text-center bg-light small">Week</th>';
+    visibleWeekdays.forEach(dayIndex => {
+      html += `<th class="text-center bg-light small">${weekdayNames[dayIndex]}</th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    rows.forEach(row => {
+      html += `<tr><td class="align-middle small"><strong>${row.start}</strong></td>`;
+      row.days.forEach(day => {
+        html += '<td class="align-top p-2" style="min-width:160px;">';
+        html += `<div class="text-muted small mb-2">${day.label}</div>`;
+        if (day.sessions.length === 0) {
+          html += '<div class="text-muted small">No sessions</div>';
+        } else {
+          day.sessions.forEach(s => {
+            const time = new Date(s.started_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+            const status = s.status || (new Date(s.expires_at) > new Date() ? 'Upcoming' : 'Closed');
+            const badgeClass = status === 'Upcoming' ? 'bg-warning text-dark' : status === 'Closed' ? 'bg-secondary' : 'bg-primary';
+            const action = s.can_open
+              ? `<button class="btn btn-sm btn-success openSessionBtn" data-session-id="${s.id}">Open Session</button>`
+              : (s.can_view_attendance ? `<a class="btn btn-sm btn-primary" href="/api/sessions/session/${s.id}/">Open Attendance</a>` : '<span class="text-muted small">View only</span>');
+            html += `
+              <div class="mb-2 p-2 border rounded small">
+                <div><strong>${time}</strong></div>
+                <div><span class="badge ${badgeClass}">${status}</span></div>
+                <div class="mt-1">${action}</div>
+              </div>`;
+          });
+        }
+        html += '</td>';
+      });
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
+  // Initialize calendar
+  generateSessionsCalendar();
+  
   async function load(){
     const r = await fetch(`/api/sessions/courses/${courseId}/sessions/`);
-    if(!r.ok){ document.getElementById('courseMeta').textContent = 'Failed to load course sessions.'; return; }
+    if(!r.ok){ return; }
     const j = await r.json();
-    document.getElementById('courseMeta').textContent = `${j.course_code} — ${j.course_name}`;
-    document.getElementById('courseTotalSessions').textContent = j.summary?.total_sessions ?? '—';
-    document.getElementById('courseActiveSessions').textContent = j.summary?.active_sessions ?? '—';
-    document.getElementById('courseUpcomingSessions').textContent = j.summary?.upcoming_sessions ?? '—';
-    document.getElementById('courseAttendanceSummary').textContent = j.summary ? `${j.summary.attendance_count || 0} attendances · ${j.summary.verified_count || 0} verified` : '—';
-    const tbody = document.querySelector('#courseSessionsTable tbody'); tbody.innerHTML = '';
-    (j.sessions||[]).forEach(s=>{
-      const tr = document.createElement('tr');
-      const openAction = s.can_open
-        ? `<button class="btn btn-sm btn-success openSessionBtn" data-session-id="${s.id}">Open Session</button>`
-        : (s.can_view_attendance ? `<a class="btn btn-sm btn-primary" href="/api/sessions/session/${s.id}/">Open Attendance</a>` : '<span class="text-muted small">View only</span>');
-      tr.innerHTML = `<td>${s.time_label || (s.started_at ? new Date(s.started_at).toLocaleString() : '-')}</td><td><span class="badge bg-${s.status_class || 'secondary'}">${s.status_label || s.status || 'Unknown'}</span></td><td>${s.attendance_count}</td><td>${s.verified_count}</td><td>${openAction}</td>`;
-      tbody.appendChild(tr);
-    });
+    const sessionsCard = document.getElementById('sessionsCard');
+    if (sessionsCard) sessionsCard.style.display = '';
+    renderAllSessionsCalendar(j.sessions || []);
 
     document.querySelectorAll('.openSessionBtn').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -96,74 +398,16 @@
 
       const s = d.active_session;
 
-      // If no active session, show upcoming sessions list and remove live strip
+      // If no active session, remove live strip and feed and do not show extra notices
       if (!s) {
         document.getElementById('liveAttStrip')?.remove();
         document.getElementById('liveFeedWrap')?.remove();
-
-        let notice = document.getElementById('liveUpcomingNotice');
-        if (!notice) {
-          notice = document.createElement('div');
-          notice.id = 'liveUpcomingNotice';
-          notice.className = 'mt-2';
-          document.querySelector('.card-body')?.prepend(notice);
-        }
-
-        const sessions = d.upcoming_sessions || (d.upcoming ? [d.upcoming] : []);
-        // Only show sessions for this course
-        const relevant = sessions.filter(u => !u.course_id || u.course_id === courseId);
-
-        if (relevant.length > 0) {
-          notice.innerHTML = relevant.map(u => {
-            const overdueWarning = u.overdue
-              ? `<span class="badge bg-warning text-dark ms-2">Overdue — not opened</span>`
-              : '';
-            return `<div class="alert alert-info py-2 mb-1 d-flex align-items-center justify-content-between">
-                      <span>
-                        <strong>${u.course_code}</strong> starts ${u.starts_at} — closes ${u.expires_at}
-                        ${overdueWarning}
-                      </span>
-                      <button class="btn btn-sm btn-success openSessionBtn ms-3"
-                              data-session-id="${u.id}">Open Session</button>
-                    </div>`;
-          }).join('');
-
-          // wire up the Open Session buttons injected here
-          notice.querySelectorAll('.openSessionBtn').forEach(btn => {
-            btn.addEventListener('click', async () => {
-              const sessionId = btn.dataset.sessionId;
-              if (!navigator.geolocation) { alert('Geolocation not available.'); return; }
-              btn.disabled = true; btn.textContent = 'Getting location…';
-              navigator.geolocation.getCurrentPosition(async (pos) => {
-                try {
-                  const res = await fetch(`/api/sessions/open/${sessionId}/`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json',
-                                'X-CSRFToken': document.cookie.match('(^|;)\s*csrftoken\s*=\s*([^;]+)')?.pop() },
-                    credentials: 'same-origin',
-                    body: JSON.stringify({ location_lat: pos.coords.latitude,
-                                           location_lng: pos.coords.longitude,
-                                           location_radius_metres: 100 }),
-                  });
-                  const data = await res.json();
-                  if (!res.ok) throw new Error(data.detail || 'Failed');
-                  await load();   // refresh main table
-                  await pollLive();  // refresh live strip immediately
-                } catch(e) { alert(e.message); btn.disabled = false; btn.textContent = 'Open Session'; }
-              }, () => { alert('Location permission required.'); btn.disabled = false; btn.textContent = 'Open Session'; });
-            });
-          });
-        } else {
-          notice.innerHTML = '';
-        }
         return;
       }
 
       // Only show live data for the course this page belongs to
       if (s.course_id !== courseId) return;
 
-      // Remove any upcoming notice since we have an active session
-      document.getElementById('liveUpcomingNotice')?.remove();
 
       // ── Live status strip ─────────────────────────────────────────────────
       let strip = document.getElementById('liveAttStrip');

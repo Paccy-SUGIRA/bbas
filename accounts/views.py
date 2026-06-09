@@ -337,7 +337,7 @@ def dashboard_view(request):
             qr_b64 = base64.b64encode(buf.getvalue()).decode('ascii')
             qr_data_uri = f"data:image/png;base64,{qr_b64}"
 
-            attendance_qs = active_session.attendance_records.select_related('student').order_by('-submitted_at')
+            attendance_recs = list(active_session.attendance_records.select_related('student').order_by('-submitted_at'))
             active_session_attendance = [
                 {
                     'id': str(att.id),
@@ -349,10 +349,14 @@ def dashboard_view(request):
                     'tx_hash': getattr(getattr(att, 'blockchain_log', None), 'tx_hash', None),
                     'attendance_state': 'COMPLETE' if att.signed_out_at else ('PARTIAL' if active_session.requires_sign_out else 'PRESENT'),
                 }
-                for att in attendance_qs
+                for att in attendance_recs
             ]
 
-            expected_students = _course_students_for_attendance(active_session.course).count()
+            expected_students_qs = _course_students_for_attendance(active_session.course).order_by('username')
+            expected_students = list(expected_students_qs)
+            attended_student_ids = {att.student_id for att in attendance_recs}
+            absent_students = [stu.username for stu in expected_students if stu.id not in attended_student_ids]
+            expected_students_count = len(expected_students)
             session_rate = _session_attendance_rate(active_session)
             active_session_summary = {
                 'total_records': len(active_session_attendance),
@@ -362,7 +366,9 @@ def dashboard_view(request):
                 'present_count': sum(1 for att in active_session_attendance if att['attendance_state'] == 'PRESENT'),
                 'pending_anchor_count': sum(1 for att in active_session_attendance if att['blockchain_status'] != 'SUCCESS'),
                 'second_scan_enabled': bool(active_session.requires_sign_out),
-                'expected_students': expected_students,
+                'expected_students': expected_students_count,
+                'absent_count': len(absent_students),
+                'absent_students': absent_students,
                 'attendance_rate': session_rate,
             }
             attendance_completion_chart = {

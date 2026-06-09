@@ -1179,7 +1179,80 @@ def course_detail_view(request, course_id):
 	if not request.user.is_authenticated:
 		from django.contrib.auth.views import redirect_to_login
 		return redirect_to_login(request.get_full_path())
-	return render(request, 'attendance/course_detail.html', {'course_id': str(course_id)})
+	
+	# Fetch course and student attendance data
+	try:
+		course = Course.objects.select_related('lecturer').prefetch_related('enrolled_students').get(id=course_id)
+		
+		# Filter only past sessions (started and completed or currently active)
+		now = timezone.now()
+		past_sessions = course.sessions.filter(started_at__lte=now).order_by('started_at')
+		all_sessions = course.sessions.all().order_by('started_at')
+		total_sessions = all_sessions.count()
+		completed_sessions = past_sessions.count()
+		
+		# Get session data for display
+		session_list_data = []
+		for session in past_sessions:
+			session_list_data.append({
+				'id': str(session.id),
+				'started_at': session.started_at.isoformat() if session.started_at else None,
+				'expires_at': session.expires_at.isoformat() if session.expires_at else None,
+				'is_active': session.is_active,
+				'is_finished': session.expires_at <= now if session.expires_at else False,
+				'status': 'In progress' if session.expires_at and session.expires_at > now else 'Completed',
+				'label': session.started_at.strftime('%m/%d %H:%M') if session.started_at else '',
+			})
+		
+		students = list(_course_students_for_attendance(course))
+		student_summaries = []
+		
+		for stu in students:
+			# Get per-session scores for this student (only past sessions)
+			session_scores = []
+			total_rate = 0.0
+			session_count = 0
+			
+			for session in past_sessions:
+				score, status = _session_score_for_student(session, stu.id)
+				duration = _session_duration_seconds(session)
+				session_rate = (score * 100) if score > 0 else 0.0
+				session_scores.append({
+					'session_id': str(session.id),
+					'rate': round(session_rate, 2),
+					'score': round(score, 4),
+					'status': status,
+				})
+				total_rate += score
+				session_count += 1
+			
+			# Calculate overall rate for past sessions only
+			overall_rate = (total_rate / session_count * 100) if session_count > 0 else None
+			
+			student_summaries.append({
+				'username': stu.username,
+				'student_id': str(stu.id),
+				'session_scores': session_scores,
+				'overall_rate': round(overall_rate, 2) if overall_rate is not None else None,
+				'completed_sessions': session_count,
+			})
+		
+		course_summary = _course_attendance_overall(course)
+		
+		context = {
+			'course_id': str(course_id),
+			'course': course,
+			'student_summaries': student_summaries,
+			'course_summary': course_summary,
+			'session_list': past_sessions,
+			'session_list_data': json.dumps(session_list_data),
+			'completed_sessions': completed_sessions,
+			'total_sessions': total_sessions,
+		}
+		return render(request, 'attendance/course_detail.html', context)
+	except Course.DoesNotExist:
+		from django.http import Http404
+		raise Http404(f'Course {course_id} not found')
 
 
 class CourseSessionsAPI(APIView):

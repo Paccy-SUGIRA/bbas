@@ -109,6 +109,7 @@
                         <p class="small-muted mb-1"><strong>Second scan:</strong> {% if active_session.requires_sign_out %}Enabled{% else %}Disabled{% endif %}</p>
                         <p class="small-muted mb-1"><strong>Session rate:</strong> {% if active_session_summary.attendance_rate is not None %}{{ active_session_summary.attendance_rate }}%{% else %}&mdash;{% endif %}</p>
                         <p class="small-muted mb-1"><strong>Expected students:</strong> {{ active_session_summary.expected_students|default:'—' }}</p>
+                        <p class="small-muted mb-1"><strong>Absent:</strong> {{ active_session_summary.absent_count|default:'0' }}</p>
                         <div class="mt-2">
                           <button id="closeBtn" class="btn btn-sm btn-danger" aria-label="Close session">Close Session</button>
                           <button id="refreshAttendance" class="btn btn-sm btn-secondary" aria-label="Refresh Attendance">Refresh Attendance</button>
@@ -139,7 +140,13 @@
                   {% endif %}
                 </div>
                 <hr />
+                <p class="small-muted mb-2">Session attendance score is computed from live check-ins and checkout completion. Use the absent count and student roster below to identify who still needs follow up.</p>
                 <h6>Attendance</h6>
+                {% if active_session_summary.absent_count and active_session_summary.absent_students %}
+                  <div class="alert alert-warning">Absent students ({{ active_session_summary.absent_count }}): {{ active_session_summary.absent_students|join:", " }}.</div>
+                {% elif active_session_summary.absent_count %}
+                  <div class="alert alert-warning">{{ active_session_summary.absent_count }} students are absent from this session.</div>
+                {% endif %}
                 <div class="table-responsive">
                 <table class="table table-sm" id="attendanceTable">
                     <thead><tr><th>Student</th><th>Submitted</th><th>Signed out</th><th>Hash</th><th>Status</th><th>Tx</th><th>Actions</th></tr></thead>
