@@ -8,7 +8,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 from django.shortcuts import render
 import csv
 from io import BytesIO
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse, HttpResponseBadRequest
 
 # Create your views here.
 from django.contrib.auth.decorators import login_required
@@ -19,6 +19,8 @@ from django.utils import timezone
 import qrcode
 import io
 import base64
+import json
+import traceback
 from django.contrib.auth import authenticate, login as auth_login
 from django.contrib import messages
 
@@ -27,18 +29,18 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 from django.views.decorators.http import require_http_methods
-from django.http import JsonResponse
 from django.forms import ValidationError
 from django.utils.dateparse import parse_date, parse_time
 from django.core.management import call_command
 import io
 
 from .serializers import AdminUserCreateSerializer
+from .webauthn import get_webauthn_server, build_registration_options, build_authentication_options
 from accounts.permissions import IsAdmin
 from django.contrib.auth import get_user_model
 from attendance.models import AcademicClass, AcademicDepartment, ProgramOption
 
-from accounts.models import CustomUser
+from accounts.models import CustomUser, WebAuthnCredential, FaceProfile
 from attendance.models import Course, Session, AttendanceRecord
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
@@ -78,6 +80,175 @@ def _course_students_for_attendance(course):
         models.Q(classes__sessions__course=course)
     ).distinct()
 
+
+def _get_webauthn_user(username):
+    try:
+        return CustomUser.objects.get(username=username, is_active_account=True)
+    except CustomUser.DoesNotExist:
+        return None
+
+
+def _get_webauthn_credential_objects(user):
+    return [cred.credential_object for cred in user.webauthn_credentials.all()]
+
+
+def _get_webauthn_registration_state(request):
+    return request.session.get('webauthn_registration_state')
+
+
+def _get_webauthn_login_state(request):
+    return request.session.get('webauthn_login_state')
+
+
+def _set_webauthn_registration_state(request, state):
+    request.session['webauthn_registration_state'] = state
+
+
+def _set_webauthn_login_state(request, state, user_id):
+    request.session['webauthn_login_state'] = state
+    request.session['webauthn_login_user_id'] = user_id
+
+
+def _pop_webauthn_registration_state(request):
+    request.session.pop('webauthn_registration_state', None)
+
+
+def _pop_webauthn_login_state(request):
+    request.session.pop('webauthn_login_state', None)
+    return request.session.pop('webauthn_login_user_id', None)
+
+
+@login_required
+def webauthn_register_view(request):
+    # Use new template with liveness detection if available, fallback to original
+    try:
+        return render(request, 'accounts/webauthn_register_with_liveness.html')
+    except:
+        return render(request, 'accounts/webauthn_register.html')
+
+
+def _is_face_descriptor(value):
+    return (
+        isinstance(value, list)
+        and len(value) == 128
+        and all(isinstance(v, (float, int)) for v in value)
+    )
+
+
+@login_required
+def face_enroll_view(request):
+    if request.method == 'POST':
+        raw = request.body if not isinstance(request.body, str) else request.body
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode('utf-8')
+        try:
+            body = json.loads(raw or '{}')
+        except json.JSONDecodeError:
+            body = {}
+
+        descriptor = body.get('descriptor')
+        if not _is_face_descriptor(descriptor):
+            return JsonResponse({'detail': 'Face descriptor must be a 128-length numeric array.'}, status=400)
+
+        FaceProfile.objects.update_or_create(
+            user=request.user,
+            defaults={'descriptor': [float(x) for x in descriptor]},
+        )
+        return JsonResponse({'success': True})
+
+    return render(request, 'accounts/face_enroll.html')
+
+
+@login_required
+def webauthn_register_begin(request):
+    if request.method != 'POST':
+        return JsonResponse({'detail': 'Method not allowed'}, status=405)
+    options, state = build_registration_options(request)
+    _set_webauthn_registration_state(request, state)
+    return JsonResponse(dict(options.public_key))
+
+
+@login_required
+def webauthn_register_complete(request):
+    if request.method != 'POST':
+        return JsonResponse({'detail': 'Method not allowed'}, status=405)
+    state = _get_webauthn_registration_state(request)
+    if state is None:
+        return JsonResponse({'detail': 'Registration state not found'}, status=400)
+
+    try:
+        raw = request.body if not isinstance(request.body, str) else request.body
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode('utf-8')
+        body = json.loads(raw or '{}')
+        server = get_webauthn_server(request)
+        auth_data = server.register_complete(state, body)
+        _pop_webauthn_registration_state(request)
+        from fido2.utils import websafe_encode
+        enc = websafe_encode(auth_data.credential_data)
+        if isinstance(enc, (bytes, bytearray)):
+            encoded = enc.decode('ascii')
+        else:
+            encoded = str(enc)
+        transports = body.get('transports') or None
+        name = body.get('name') or f'Biometric device {request.user.webauthn_credentials.count() + 1}'
+        WebAuthnCredential.objects.create(
+            user=request.user,
+            name=name,
+            credential_data=encoded,
+            transports=transports,
+        )
+        return JsonResponse({'success': True})
+    except Exception as exc:
+        return JsonResponse({
+            'detail': str(exc),
+            'type': type(exc).__name__,
+            'traceback': traceback.format_exc(),
+        }, status=500)
+
+
+def webauthn_login_begin(request):
+    if request.method != 'POST':
+        return JsonResponse({'detail': 'Method not allowed'}, status=405)
+    raw = request.body if not isinstance(request.body, str) else request.body
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode('utf-8')
+    body = json.loads(raw or '{}')
+    username = body.get('username')
+    if not username:
+        return JsonResponse({'detail': 'Username required'}, status=400)
+    user = _get_webauthn_user(username)
+    if user is None:
+        return JsonResponse({'detail': 'Unknown user'}, status=404)
+    credentials = _get_webauthn_credential_objects(user)
+    if not credentials:
+        return JsonResponse({'detail': 'No registered biometric credentials'}, status=400)
+    options, state = build_authentication_options(request, user)
+    _set_webauthn_login_state(request, state, user.id)
+    return JsonResponse(dict(options.public_key))
+
+
+def webauthn_login_complete(request):
+    if request.method != 'POST':
+        return JsonResponse({'detail': 'Method not allowed'}, status=405)
+    state = _get_webauthn_login_state(request)
+    user_id = _pop_webauthn_login_state(request)
+    if state is None or user_id is None:
+        return JsonResponse({'detail': 'Login state not found'}, status=400)
+    user = CustomUser.objects.filter(id=user_id, is_active_account=True).first()
+    if user is None:
+        return JsonResponse({'detail': 'Unknown user'}, status=400)
+    raw = request.body if not isinstance(request.body, str) else request.body
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode('utf-8')
+    body = json.loads(raw or '{}')
+    try:
+        server = get_webauthn_server(request)
+        credential = server.authenticate_complete(state, _get_webauthn_credential_objects(user), body)
+    except Exception as exc:
+        return JsonResponse({'detail': str(exc)}, status=400)
+    auth_login(request, user)
+    return JsonResponse({'success': True})
 
 def _session_duration_seconds(session):
     if not getattr(session, 'started_at', None) or not getattr(session, 'expires_at', None):
@@ -523,6 +694,11 @@ def dashboard_view(request):
         return render(request, 'accounts/dashboard_lecturer.html', context)
 
     # default: STUDENT
+    try:
+        _ = request.user.face_profile
+    except Exception:
+        return redirect('accounts:face_enroll')
+
     enrolled = list(
         Course.objects
         .filter(_student_course_q(request.user))
@@ -789,7 +965,10 @@ def admin_create_schedule(request):
     if request.content_type == 'application/json':
         import json
         try:
-            data = json.loads(request.body.decode('utf-8'))
+            raw = request.body if not isinstance(request.body, str) else request.body
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode('utf-8')
+            data = json.loads(raw or '{}')
         except Exception:
             data = {}
 
@@ -806,7 +985,7 @@ def admin_create_schedule(request):
         return JsonResponse({'detail': 'Invalid course'}, status=400)
 
     # find lecturer default to course.lecturer
-    from accounts.models import CustomUser
+    from accounts.models import CustomUser, WebAuthnCredential
     lecturer = course.lecturer
     if lecturer_username:
         try:
@@ -889,7 +1068,10 @@ def admin_generate_sessions_preview(request):
     if request.content_type == 'application/json':
         import json
         try:
-            data = json.loads(request.body.decode('utf-8'))
+            raw = request.body if not isinstance(request.body, str) else request.body
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode('utf-8')
+            data = json.loads(raw or '{}')
         except Exception:
             data = {}
     from_date = data.get('from') or data.get('from_date') or data.get('start')
@@ -914,7 +1096,10 @@ def admin_generate_sessions_run(request):
     if request.content_type == 'application/json':
         import json
         try:
-            data = json.loads(request.body.decode('utf-8'))
+            raw = request.body if not isinstance(request.body, str) else request.body
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode('utf-8')
+            data = json.loads(raw or '{}')
         except Exception:
             data = {}
     from_date = data.get('from') or data.get('from_date') or data.get('start')

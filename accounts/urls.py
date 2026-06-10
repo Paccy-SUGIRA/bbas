@@ -28,5 +28,11 @@ urlpatterns = [
     path('admin/users/manage/', views.AdminUsersAPI.as_view(), name='admin_users_manage'),
     path('admin/users/manage/<int:user_id>/', views.AdminUsersAPI.as_view(), name='admin_users_detail'),
     path('admin/users/import-csv/', views.AdminUserCsvImportView.as_view(), name='admin_users_import_csv'),
+    path('webauthn/register/', views.webauthn_register_view, name='webauthn_register'),
+    path('webauthn/register/begin/', views.webauthn_register_begin, name='webauthn_register_begin'),
+    path('webauthn/register/complete/', views.webauthn_register_complete, name='webauthn_register_complete'),
+    path('webauthn/login/begin/', views.webauthn_login_begin, name='webauthn_login_begin'),
+    path('webauthn/login/complete/', views.webauthn_login_complete, name='webauthn_login_complete'),
+    path('face/enroll/', views.face_enroll_view, name='face_enroll'),
     path('', views.landing_redirect, name='landing'),
 ]

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import math
 import threading
 import uuid
 from datetime import timedelta
@@ -48,6 +49,30 @@ def _student_belongs_to_course(course, user):
 		or course.classes.filter(students=user).exists()
 		or course.schedules.filter(academic_class__students=user).exists()
 	)
+
+
+def _descriptor_distance(a, b):
+	return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+
+def _is_valid_face_descriptor(descriptor):
+	return (
+		isinstance(descriptor, list)
+		and len(descriptor) == 128
+		and all(isinstance(v, (int, float)) for v in descriptor)
+	)
+
+
+def _face_descriptor_matches_user(user, descriptor, threshold=0.6):
+	if not _is_valid_face_descriptor(descriptor):
+		return False
+	try:
+		stored = user.face_profile.descriptor
+	except Exception:
+		return False
+	if not _is_valid_face_descriptor(stored):
+		return False
+	return _descriptor_distance(stored, descriptor) <= threshold
 
 
 def _effective_course_classes(course):
@@ -762,6 +787,9 @@ class SubmitAttendanceView(APIView):
 		serializer = SubmitAttendanceSerializer(data=request.data)
 		serializer.is_valid(raise_exception=True)
 		data = serializer.validated_data
+
+		if not _face_descriptor_matches_user(request.user, data['face_descriptor']):
+			return Response({'detail': 'Face recognition failed or no registered face profile found.'}, status=status.HTTP_403_FORBIDDEN)
 
 		now = timezone.now()
 		session = SessionModel.objects.select_related('course').filter(qr_token=data['qr_token']).first()

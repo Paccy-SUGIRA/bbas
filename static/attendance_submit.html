@@ -269,21 +269,24 @@
       <input id="fingerprint" readonly>
 
       <button id="locateBtn" class="secondary" type="button">Use my current location</button>
-      <button id="submitBtn" type="button">Submit attendance</button>
+      <button id="verifyFaceBtn" class="secondary" type="button" disabled>Verify my face</button>
+      <button id="resetFaceBtn" class="secondary" type="button" style="display:none">Reset verified face</button>
+      <button id="scanBtn" class="secondary" type="button" disabled>Start QR scanner</button>
+      <button id="submitBtn" type="button" disabled>Submit attendance</button>
 
+      <div id="faceHint" class="status" style="margin-top:12px">Location is required first, then face verification, then QR scan.</div>
       <div class="camera">
         <video id="video" playsinline muted></video>
         <canvas id="canvas" hidden></canvas>
         <div class="overlay"><div class="frame"></div></div>
       </div>
-
-      <button id="scanBtn" class="secondary" type="button">Start camera scanner</button>
-      <div id="status" class="status">Ready. Paste a token or start the camera scanner.</div>
+      <div id="status" class="status">Ready. Capture location first, then verify your face before scanning the QR code.</div>
       <p class="small">Tip: if the camera is blocked, enter the QR token manually and use the location button.</p>
     </section>
   </div>
 
   <script src="https://unpkg.com/jsqr/dist/jsQR.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
   <script>
     const apiUrl = '/api/attendance/submit/';
     const jwtInput = document.getElementById('jwt');
@@ -300,7 +303,16 @@
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     let stream = null;
+    let faceStream = null;
     let scanning = false;
+    let faceDescriptor = null;
+    let faceModelsLoaded = false;
+    let locationCaptured = false;
+    let faceVerified = false;
+
+    const verifyFaceBtn = document.getElementById('verifyFaceBtn');
+    const resetFaceBtn = document.getElementById('resetFaceBtn');
+    const faceHint = document.getElementById('faceHint');
 
     function setStatus(message, kind = '') {
       statusEl.textContent = message;
@@ -323,7 +335,10 @@
         (position) => {
           latInput.value = position.coords.latitude.toFixed(6);
           lngInput.value = position.coords.longitude.toFixed(6);
-          setStatus('Location captured. Ready to submit.', 'ok');
+          locationCaptured = true;
+          verifyFaceBtn.disabled = false;
+          updateSubmitState();
+          setStatus('Location captured. Now verify your face before QR scanning.', 'ok');
         },
         (error) => {
           setStatus(`Could not get location: ${error.message}`, 'err');
@@ -333,6 +348,10 @@
     }
 
     async function startScanner() {
+      if (!faceVerified) {
+        setStatus('Please verify your face before starting the QR scanner.', 'err');
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setStatus('Camera scanning is not supported here. Use the manual token field.', 'err');
         return;
@@ -373,6 +392,7 @@
       if (code?.data) {
         qrTokenInput.value = code.data.trim();
         setStatus('QR token captured. You can submit now.', 'ok');
+        updateSubmitState();
         stopScanner();
         return;
       }
@@ -380,11 +400,16 @@
     }
 
     async function submitAttendance() {
+      if (!faceDescriptor) {
+        setStatus('Please verify your face before submitting attendance.', 'err');
+        return;
+      }
       const payload = {
         qr_token: qrTokenInput.value.trim(),
         location_lat: Number(latInput.value),
         location_lng: Number(lngInput.value),
         device_fingerprint: fingerprintInput.value.trim(),
+        face_descriptor: faceDescriptor,
       };
 
       if (!payload.qr_token || Number.isNaN(payload.location_lat) || Number.isNaN(payload.location_lng)) {
@@ -418,7 +443,134 @@
     scanBtn.addEventListener('click', () => scanning ? stopScanner() : startScanner());
     submitBtn.addEventListener('click', submitAttendance);
 
-    window.addEventListener('beforeunload', stopScanner);
-  </script>
+    async function ensureFaceModels() {
+      if (faceModelsLoaded) return;
+      setStatus('Loading face recognition models...', 'info');
+      await faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+      await faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+      await faceapi.nets.faceRecognitionNet.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+      faceModelsLoaded = true;
+      setStatus('Face recognition models loaded. Ready to verify.', 'ok');
+    }
+
+    function stopFaceStream() {
+      if (faceStream) {
+        faceStream.getTracks().forEach((track) => track.stop());
+        faceStream = null;
+      }
+      if (!scanning) {
+        video.srcObject = null;
+      }
+    }
+
+    async function verifyFace() {
+      if (!locationCaptured) {
+        setStatus('Please allow location first for geofencing before verifying your face.', 'err');
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setStatus('Face verification requires a camera-enabled browser.', 'err');
+        return;
+      }
+      if (scanning) {
+        stopScanner();
+      }
+      try {
+        faceStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        video.srcObject = faceStream;
+        await video.play();
+      } catch (error) {
+        setStatus(`Could not access camera: ${error.message}`, 'err');
+        return;
+      }
+      try {
+        await ensureFaceModels();
+        setStatus('Detecting your face. Keep your face centered in the frame.', 'info');
+        const detection = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+        if (!detection) {
+          setStatus('No face detected. Try moving closer to the camera and ensure lighting is good.', 'err');
+          return;
+        }
+        faceDescriptor = Array.from(detection.descriptor || []);
+        if (faceDescriptor.length !== 128) {
+          setStatus('Face descriptor extraction failed. Please try again.', 'err');
+          faceDescriptor = null;
+          return;
+        }
+        faceVerified = true;
+        faceHint.textContent = 'Face verification complete. You may now scan the QR code.';
+        faceHint.className = 'status ok';
+        resetFaceBtn.style.display = 'inline-block';
+        scanBtn.disabled = false;
+        updateSubmitState();
+        setStatus('Face verified successfully. Start the QR scanner.' , 'ok');
+      } catch (error) {
+        setStatus(`Face recognition failed: ${error.message}`, 'err');
+      } finally {
+        stopFaceStream();
+      }
+    }
+
+    function resetFaceVerification() {
+      faceDescriptor = null;
+      faceVerified = false;
+      scanBtn.disabled = true;
+      submitBtn.disabled = true;
+      faceHint.textContent = 'Face verification is required before attendance submission.';
+      faceHint.className = 'status';
+      resetFaceBtn.style.display = 'none';
+    }
+
+    function updateSubmitState() {
+      submitBtn.disabled = !faceVerified || !qrTokenInput.value.trim() || !locationCaptured;
+    }
+
+    verifyFaceBtn.addEventListener('click', verifyFace);
+    resetFaceBtn.addEventListener('click', resetFaceVerification);
+    qrTokenInput.addEventListener('input', updateSubmitState);
+
+    scanBtn.addEventListener('click', () => scanning ? stopScanner() : startScanner());
+    submitBtn.addEventListener('click', submitAttendance);
+    window.addEventListener('beforeunload', () => {
+      stopScanner();
+      stopFaceStream();
+    });
+    </script>
+    <script>
+    (function(){
+      try {
+        const scanBtnEl = document.getElementById('scanBtn');
+        const verifyBtnEl = document.getElementById('verifyFaceBtn');
+        const locateBtnEl = document.getElementById('locateBtn');
+        const submitBtnEl = document.getElementById('submitBtn');
+        const qrInput = document.getElementById('qrToken');
+        function refreshState(){
+          const locOk = locateBtnEl && locateBtnEl.disabled === false ? false : true; // keep original behavior minimal
+          // determine by values instead: locationCaptured and faceVerified are internal, so infer from elements
+          const hasLocation = document.getElementById('lat') && document.getElementById('lat').value.trim();
+          const faceReady = verifyBtnEl && !verifyBtnEl.disabled; // verify button enabled => location captured
+          const token = qrInput?.value?.trim();
+          if (submitBtnEl) submitBtnEl.disabled = !(faceReady && token && hasLocation);
+          if (scanBtnEl) scanBtnEl.disabled = !faceReady;
+        }
+        setInterval(refreshState, 400);
+        document.addEventListener('click', (ev)=>{
+          const s = ev.target.closest && ev.target.closest('#scanBtn');
+          if (s) {
+            const faceReady = verifyBtnEl && !verifyBtnEl.disabled;
+            if (!faceReady) { ev.preventDefault(); setStatus('Please verify your face before starting the QR scanner.', 'err'); return; }
+          }
+          const sub = ev.target.closest && ev.target.closest('#submitBtn');
+          if (sub) {
+            const token = qrInput?.value?.trim();
+            const faceReady = verifyBtnEl && !verifyBtnEl.disabled;
+            const hasLocation = document.getElementById('lat') && document.getElementById('lat').value.trim();
+            if (!(faceReady && token && hasLocation)) { ev.preventDefault(); setStatus('Complete location and face verification before submitting.', 'err'); return; }
+          }
+        });
+        refreshState();
+      } catch(e){ console.error('attendance_submit gating helper failed', e); }
+    })();
+    </script>
 </body>
 </html>

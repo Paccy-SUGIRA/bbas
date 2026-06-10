@@ -6,11 +6,13 @@
   <title>Student Dashboard</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
   <style>
     body { background: linear-gradient(180deg, #f7f9fc 0%, #eef3f9 100%); }
     .soft-card { box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06); border: 0; }
     .muted-label { color: #6b7280; font-size: 0.875rem; }
     .status-pill { font-size: 0.75rem; }
+    .mt-2 { margin-top: 0.5rem; }
   </style>
     <script src="https://unpkg.com/jsqr/dist/jsQR.js"></script>
 </head>
@@ -18,10 +20,13 @@
   <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
     <div class="container-fluid">
       <a class="navbar-brand fw-semibold" href="#">BBAS Student</a>
-      <form action="{% url 'accounts:logout' %}" method="post" class="ms-auto">
-        {% csrf_token %}
-        <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
-      </form>
+      <div class="ms-auto d-flex gap-2 align-items-center">
+        <a class="btn btn-outline-light btn-sm" href="{% url 'accounts:webauthn_register' %}">Register biometric</a>
+        <form action="{% url 'accounts:logout' %}" method="post" class="m-0">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+        </form>
+      </div>
     </div>
   </nav>
 
@@ -185,8 +190,12 @@
                 <div class="muted-label">Open this scanner, point it at the lecturer's QR code, and the page will submit the check-in using your signed-in session.</div>
               </div>
               <div class="d-flex gap-2">
-                <button type="button" class="btn btn-primary btn-sm" id="attendanceScannerStartBtn">Start scanner</button>
+                <button type="button" class="btn btn-primary btn-sm" id="attendanceScannerStartBtn" disabled>Start scanner</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" id="attendanceScannerStopBtn" disabled>Stop</button>
+              </div>
+              <div class="d-flex gap-2 mt-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="attendanceLocationConfirmBtn">Confirm location</button>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="attendanceFaceVerifyBtn" disabled>Verify face</button>
               </div>
             </div>
             <div class="row g-3 mt-3 align-items-start">
@@ -442,6 +451,12 @@
   <script>
     let attendanceScannerStream = null;
     let attendanceScannerActive = false;
+    let faceDescriptor = null;
+    let faceModelsLoaded = false;
+    let attendanceLatitude = null;
+    let attendanceLongitude = null;
+    let locationConfirmed = false;
+    let faceVerified = false;
 
     function getCsrfToken() {
       return document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] || '';
@@ -510,8 +525,12 @@
       }
 
       try {
-        setAttendanceScannerStatus('Requesting location and submitting attendance...', 'info');
-        const coords = await getCurrentLocation();
+        if (!locationConfirmed) {
+          throw new Error('Please confirm location before submitting attendance.');
+        }
+        if (!faceVerified) {
+          throw new Error('Please verify your face before submitting attendance.');
+        }
         const response = await fetch('/api/attendance/submit/', {
           method: 'POST',
           credentials: 'same-origin',
@@ -521,9 +540,10 @@
           },
           body: JSON.stringify({
             qr_token: token,
-            location_lat: coords.latitude,
-            location_lng: coords.longitude,
+            location_lat: attendanceLatitude,
+            location_lng: attendanceLongitude,
             device_fingerprint: buildFingerprint(),
+            face_descriptor: faceDescriptor,
           }),
         });
 
@@ -551,6 +571,10 @@
       const stopBtn = document.getElementById('attendanceScannerStopBtn');
       const resultEl = document.getElementById('attendanceScannerResult');
 
+      if (!faceVerified) {
+        setAttendanceScannerStatus('Please verify your face before starting the QR scanner.', 'warning');
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setAttendanceScannerStatus('Camera scanning is not supported here. Use the lecturer QR directly or ask for the session token fallback.', 'warning');
         return;
@@ -623,6 +647,18 @@
         return;
       }
 
+      const locationBtn = ev.target.closest('#attendanceLocationConfirmBtn');
+      if (locationBtn) {
+        confirmAttendanceLocation();
+        return;
+      }
+
+      const verifyBtn = ev.target.closest('#attendanceFaceVerifyBtn');
+      if (verifyBtn) {
+        verifyAttendanceFace();
+        return;
+      }
+
       const stopBtn = ev.target.closest('#attendanceScannerStopBtn');
       if (stopBtn) {
         stopAttendanceScanner();
@@ -635,6 +671,73 @@
         submitScannedAttendance(document.getElementById('attendanceScannerToken')?.textContent || '');
       }
     });
+    async function ensureFaceModels() {
+      if (faceModelsLoaded) return;
+      try {
+        await faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+        await faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+        await faceapi.nets.faceRecognitionNet.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model');
+        faceModelsLoaded = true;
+      } catch (error) {
+        console.error('Failed to load face-api models', error);
+        throw new Error('Unable to load face recognition models.');
+      }
+    }
+
+    async function confirmAttendanceLocation() {
+      try {
+        setAttendanceScannerStatus('Confirming location...', 'info');
+        const coords = await getCurrentLocation();
+        attendanceLatitude = coords.latitude;
+        attendanceLongitude = coords.longitude;
+        locationConfirmed = true;
+        document.getElementById('attendanceFaceVerifyBtn').disabled = false;
+        setAttendanceScannerStatus('Location confirmed. Now verify your face.', 'success');
+      } catch (error) {
+        console.error(error);
+        setAttendanceScannerStatus(`Location confirmation failed: ${error.message}`, 'danger');
+      }
+    }
+
+    async function verifyAttendanceFace() {
+      if (!locationConfirmed) {
+        setAttendanceScannerStatus('Please confirm location first.', 'warning');
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setAttendanceScannerStatus('Face verification requires a browser camera.', 'danger');
+        return;
+      }
+      const video = document.getElementById('attendanceScannerVideo');
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        video.srcObject = stream;
+        await video.play();
+        await ensureFaceModels();
+        setAttendanceScannerStatus('Looking for your face. Hold still.', 'info');
+        const detection = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+        if (!detection || !detection.descriptor) {
+          throw new Error('No face detected. Try again.');
+        }
+        faceDescriptor = Array.from(detection.descriptor);
+        if (faceDescriptor.length !== 128) {
+          throw new Error('Face descriptor extraction failed.');
+        }
+        faceVerified = true;
+        const startBtn = document.getElementById('attendanceScannerStartBtn');
+        if (startBtn) startBtn.disabled = false;
+        setAttendanceScannerStatus('Face verified. You can now start the QR scanner.', 'success');
+      } catch (error) {
+        console.error(error);
+        setAttendanceScannerStatus(`Face verification failed: ${error.message}`, 'danger');
+      } finally {
+        if (stream) {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        if (video) video.srcObject = null;
+      }
+    }
     let studentHistoryChart = null;
     function renderHistoryChart() {
       const dataNode = document.getElementById('studentRecentAttendanceData');
@@ -831,5 +934,49 @@
     });
   </script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-</body>
+    <script>
+    (function(){
+      try {
+        const startBtn = document.getElementById('attendanceScannerStartBtn');
+        const submitBtn = document.getElementById('attendanceScannerSubmitBtn');
+        const verifyBtn = document.getElementById('attendanceFaceVerifyBtn');
+        const tokenNode = document.getElementById('attendanceScannerToken');
+        function refreshButtons() {
+          const hasLocationConfirmed = verifyBtn && !verifyBtn.disabled;
+          const hasFaceVerified = startBtn && !startBtn.disabled;
+          const token = tokenNode?.textContent?.trim();
+          if (submitBtn) submitBtn.disabled = !(hasLocationConfirmed && hasFaceVerified && token);
+          if (startBtn) startBtn.disabled = !(hasLocationConfirmed && hasFaceVerified);
+        }
+        // Watch token changes and update buttons
+        if (tokenNode) {
+          const mo = new MutationObserver(refreshButtons);
+          mo.observe(tokenNode, { childList: true, characterData: true, subtree: true });
+        }
+        // Periodic refresh as a fallback
+        setInterval(refreshButtons, 500);
+
+        // Intercept clicks to enforce gating regardless of button state
+        document.addEventListener('click', (ev) => {
+          const s = ev.target.closest && ev.target.closest('#attendanceScannerStartBtn');
+          if (s) {
+            const hasLocationConfirmed = verifyBtn && !verifyBtn.disabled;
+            const hasFaceVerified = startBtn && !startBtn.disabled;
+            if (!hasLocationConfirmed) { ev.preventDefault(); setAttendanceScannerStatus('Please confirm location first.', 'warning'); return; }
+            if (!hasFaceVerified) { ev.preventDefault(); setAttendanceScannerStatus('Please verify your face first.', 'warning'); return; }
+          }
+          const sub = ev.target.closest && ev.target.closest('#attendanceScannerSubmitBtn');
+          if (sub) {
+            const hasLocationConfirmed = verifyBtn && !verifyBtn.disabled;
+            const hasFaceVerified = startBtn && !startBtn.disabled;
+            const token = tokenNode?.textContent?.trim();
+            if (!(hasLocationConfirmed && hasFaceVerified && token)) { ev.preventDefault(); setAttendanceScannerStatus('Complete location and face verification before submitting.', 'warning'); return; }
+          }
+        });
+
+        // initialize
+        refreshButtons();
+      } catch (e) { console.error('Gating helper failed', e); }
+    })();
+    </script>
 </html>

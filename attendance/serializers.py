@@ -122,3 +122,9 @@ class SubmitAttendanceSerializer(serializers.Serializer):
     location_lat = serializers.FloatField()
     location_lng = serializers.FloatField()
     device_fingerprint = serializers.CharField(max_length=2048)
+    face_descriptor = serializers.ListField(
+        child=serializers.FloatField(),
+        min_length=128,
+        max_length=128,
+        help_text='Face descriptor vector computed by face-api.js',
+    )

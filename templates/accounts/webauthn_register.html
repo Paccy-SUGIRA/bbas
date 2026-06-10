@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Register Biometric Device</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <div class="container-fluid">
+      <a class="navbar-brand fw-semibold" href="/accounts/dashboard/">BBAS</a>
+      <a class="btn btn-outline-light btn-sm ms-auto" href="/accounts/dashboard/">Back to dashboard</a>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div class="card shadow-sm">
+      <div class="card-body">
+        <h1 class="h4 mb-3">Register biometric device</h1>
+        <p class="text-muted">Register your device so you can log in with a face/fingerprint scan.</p>
+        <button id="registerBtn" class="btn btn-primary">Register biometric device</button>
+        <div id="status" class="mt-3"></div>
+        <div id="originWarning" class="mt-2 text-danger" style="display:none;"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    function getCsrfToken() {
+      return document.cookie.split(';').map(c => c.trim()).filter(c => c.startsWith('csrftoken='))[0]?.split('=')[1] || '';
+    }
+
+    function base64UrlToBuffer(value) {
+      const padding = '='.repeat((4 - (value.length % 4)) % 4);
+      const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) {
+        outputArray[i] = rawData.charCodeAt(i);
+      }
+      return outputArray.buffer;
+    }
+
+    function bufferToBase64Url(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const base64 = btoa(binary);
+      return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function normalizePublicKeyOptions(options) {
+      const publicKey = Object.assign({}, options);
+      publicKey.challenge = base64UrlToBuffer(publicKey.challenge);
+      if (publicKey.user) {
+        publicKey.user.id = base64UrlToBuffer(publicKey.user.id);
+      }
+      if (publicKey.excludeCredentials) {
+        publicKey.excludeCredentials = publicKey.excludeCredentials.map(cred => ({
+          ...cred,
+          id: base64UrlToBuffer(cred.id),
+        }));
+      }
+      return publicKey;
+    }
+
+    async function setStatus(message, statusClass = 'text-body') {
+      const status = document.getElementById('status');
+      status.className = 'mt-3 ' + statusClass;
+      status.textContent = message;
+    }
+
+    function isLocalhost() {
+      return ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+    }
+
+    function showOriginWarning(message) {
+      const originWarning = document.getElementById('originWarning');
+      originWarning.textContent = message;
+      originWarning.style.display = 'block';
+    }
+
+    async function registerBiometric() {
+      if (!isLocalhost()) {
+        showOriginWarning('WebAuthn registration requires localhost or HTTPS. Please open this page using http://localhost:8000.');
+        return;
+      }
+
+      setStatus('Starting biometric registration...', 'text-muted');
+      const res = await fetch('/accounts/webauthn/register/begin/', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCsrfToken(),
+        },
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setStatus(payload.detail || 'Unable to begin biometric registration.', 'text-danger');
+        return;
+      }
+      const publicKey = normalizePublicKeyOptions(payload);
+      let credential;
+      try {
+        credential = await navigator.credentials.create({ publicKey });
+      } catch (err) {
+        setStatus('Registration failed: ' + (err.message || err), 'text-danger');
+        return;
+      }
+      const data = {
+        id: credential.id,
+        rawId: bufferToBase64Url(credential.rawId),
+        type: credential.type,
+        response: {
+          attestationObject: bufferToBase64Url(credential.response.attestationObject),
+          clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+        },
+      };
+      const verify = await fetch('/accounts/webauthn/register/complete/', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCsrfToken(),
+        },
+        body: JSON.stringify(data),
+      });
+      let verifyPayload;
+      try {
+        verifyPayload = await verify.json();
+      } catch (err) {
+        const text = await verify.text();
+        setStatus('Registration failed: ' + text.slice(0, 500), 'text-danger');
+        return;
+      }
+      if (!verify.ok) {
+        setStatus(verifyPayload.detail || 'Biometric registration failed.', 'text-danger');
+        return;
+      }
+      setStatus('Biometric device registered successfully.', 'text-success');
+    }
+
+    if (!isLocalhost()) {
+      showOriginWarning('This page must be opened via http://localhost:8000 for biometrics to work.');
+      document.getElementById('registerBtn').disabled = true;
+    }
+
+    document.getElementById('registerBtn').addEventListener('click', registerBiometric);
+  </script>
+</body>
+</html>
