@@ -13,6 +13,7 @@
         <div class="d-flex gap-2">
           <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts:manage' %}">Manage</a>
           <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:explorer' %}">Open Explorer</a>
+          <a class="btn btn-outline-info btn-sm" href="{% url 'accounts:analytics' %}">Analytics</a>
           <form action="{% url 'accounts:logout' %}" method="post" class="d-inline">
             {% csrf_token %}
             <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Log out of the admin dashboard">Logout</button>
@@ -37,6 +38,24 @@
           <div class="p-3 bg-white border rounded shadow-sm">
             <div class="text-muted small">Sessions</div>
             <div class="fs-3 fw-bold">{{ session_count }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <div class="p-3 bg-white border rounded shadow-sm">
+            <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-3">
+              <div>
+                <div class="text-muted small">Schedules & Sessions</div>
+                <div class="fs-5 fw-semibold">Create schedules, generate sessions, and view existing session slots.</div>
+                <div class="text-muted small">Use the Analytics page to manage timetable slots, generate sessions, and open sessions.</div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <a class="btn btn-primary btn-sm" href="{% url 'accounts:analytics' %}#schedules">Open schedule manager</a>
+                <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts:analytics' %}">Open analytics</a>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -91,121 +110,13 @@
         </div>
       </div>
 
-      <div class="row g-4 mb-4">
-        <div class="col-lg-7">
-          <div class="card h-100">
-            <div class="card-header bg-white fw-semibold">Generate Sessions from Timetable</div>
-            <div class="card-body">
-              <form id="generateSessionsForm" class="row g-3">
-                {% csrf_token %}
-                <div class="col-md-6">
-                  <label class="form-label">From</label>
-                  <input id="genFrom" type="date" class="form-control" required />
-                </div>
-                <div class="col-md-6">
-                  <label class="form-label">To</label>
-                  <input id="genTo" type="date" class="form-control" required />
-                </div>
-                <div class="col-12 d-flex gap-2 mt-2">
-                  <button id="previewGenerateBtn" type="button" class="btn btn-sm btn-outline-primary">Preview (dry-run)</button>
-                  <button id="runGenerateBtn" type="button" class="btn btn-sm btn-primary">Run</button>
-                </div>
-              </form>
-              <div class="mt-3">
-                <pre id="generateOutput" class="small bg-light p-2" style="max-height:300px;overflow:auto;"></pre>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="col-lg-5">
-          <div class="card h-100">
-            <div class="card-header bg-white fw-semibold">Timetable / Schedules</div>
-            <div class="card-body">
-              <div class="mb-3">
-                <form id="createScheduleForm" class="row g-2">
-                  {% csrf_token %}
-                  <div class="col-12">
-                    <label class="form-label">Course</label>
-                    <select id="schedCourse" class="form-select">
-                      <option value="">Choose a course</option>
-                      {% for course in courses %}
-                        <option value="{{ course.id }}">{{ course.code }} - {{ course.name }}</option>
-                      {% endfor %}
-                    </select>
-                  </div>
-                  <div class="col-12">
-                    <label class="form-label">Class</label>
-                    <select id="schedClass" class="form-select">
-                      <option value="">Choose a class (optional)</option>
-                      {% for cls in classes %}
-                        <option value="{{ cls.id }}">{{ cls.name }}</option>
-                      {% endfor %}
-                    </select>
-                  </div>
-                  <div class="col-12">
-                    <label class="form-label">Lecturer</label>
-                    <select id="schedLecturer" class="form-select">
-                      <option value="">Use course default</option>
-                      {% for lect in lecturers %}
-                        <option value="{{ lect.username }}">{{ lect.get_full_name }} ({{ lect.username }})</option>
-                      {% endfor %}
-                    </select>
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">Date (one-off)</label>
-                    <input id="schedDate" type="date" class="form-control" />
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">Weekday (recurring)</label>
-                    <select id="schedWeekday" class="form-select">
-                      <option value="">--</option>
-                      <option value="0">Monday</option>
-                      <option value="1">Tuesday</option>
-                      <option value="2">Wednesday</option>
-                      <option value="3">Thursday</option>
-                      <option value="4">Friday</option>
-                      <option value="5">Saturday</option>
-                      <option value="6">Sunday</option>
-                    </select>
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">Start time</label>
-                    <input id="schedStart" type="time" class="form-control" />
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">End time</label>
-                    <input id="schedEnd" type="time" class="form-control" />
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">Lat</label>
-                    <input id="schedLat" type="number" step="any" class="form-control" />
-                  </div>
-                  <div class="col-6">
-                    <label class="form-label">Lng</label>
-                    <input id="schedLng" type="number" step="any" class="form-control" />
-                  </div>
-                  <div class="col-12 d-flex gap-2 mt-2">
-                    <button id="createScheduleBtn" type="button" class="btn btn-sm btn-primary">Create Schedule</button>
-                    <button id="refreshSchedulesBtn" type="button" class="btn btn-sm btn-outline-secondary">Refresh</button>
-                  </div>
-                </form>
-              </div>
-              <div>
-                <h6 class="small-muted">Existing schedules</h6>
-                <ul id="scheduleList" class="list-group list-group-flush mt-2"></ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div class="row g-4">
         <div class="col-lg-6">
           <div class="card h-100">
             <div class="card-header bg-white fw-semibold">Attendance Overview</div>
             <div class="card-body">
               <div class="mb-2">Average attendance rate: <strong>{{ avg_attendance_rate }}%</strong></div>
-              <div>Top courses by attendance are available in your analytics view.</div>
+              <div><small class="text-muted">View detailed analytics in the <strong>Analytics</strong> section for department, option, and class-level insights.</small></div>
             </div>
           </div>
         </div>
@@ -231,100 +142,11 @@
     </main>
   </div>
 </div>
+
 <script>
   function getCsrfToken() {
     return document.cookie.match('(^|;)\\s*csrftoken\\s*=\\s*([^;]+)')?.pop();
   }
-
-  // Generate sessions handlers
-  document.getElementById('previewGenerateBtn')?.addEventListener('click', async ()=>{
-    const from = document.getElementById('genFrom').value;
-    const to = document.getElementById('genTo').value;
-    if(!from || !to){ alert('Please select both from and to dates'); return; }
-    try{
-      const res = await fetch('{% url "accounts:dashboard_schedules_generate_preview" %}', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
-        credentials: 'same-origin',
-        body: JSON.stringify({from: from, to: to}),
-      });
-      const j = await res.json();
-      if(!res.ok) throw new Error(j.detail || j.error || 'Preview failed');
-      document.getElementById('generateOutput').textContent = j.output || JSON.stringify(j, null, 2);
-    }catch(e){ alert('Preview failed: '+e.message); }
-  });
-
-  document.getElementById('runGenerateBtn')?.addEventListener('click', async ()=>{
-    if(!confirm('Run generation now? This will create sessions.')) return;
-    const from = document.getElementById('genFrom').value;
-    const to = document.getElementById('genTo').value;
-    if(!from || !to){ alert('Please select both from and to dates'); return; }
-    try{
-      const res = await fetch('{% url "accounts:dashboard_schedules_generate_run" %}', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
-        credentials: 'same-origin',
-        body: JSON.stringify({from: from, to: to}),
-      });
-      const j = await res.json();
-      if(!res.ok) throw new Error(j.detail || j.error || 'Run failed');
-      document.getElementById('generateOutput').textContent = j.output || JSON.stringify(j, null, 2);
-      fetchSchedules();
-    }catch(e){ alert('Run failed: '+e.message); }
-  });
-
-  // Schedules UI
-  async function fetchSchedules(){
-    try{
-      const res = await fetch('{% url "accounts:dashboard_schedules_api" %}');
-      if(!res.ok) throw new Error('Failed');
-      const list = await res.json();
-      const ul = document.getElementById('scheduleList'); ul.innerHTML='';
-      list.forEach(s=>{
-        const li = document.createElement('li'); li.className='list-group-item';
-        const cls = s.academic_class ? (' class: '+s.academic_class.name) : '';
-        const lect = s.lecturer_username ? (' ('+s.lecturer_username+')') : '';
-        li.textContent = (s.date? s.date : ('Weekday '+s.weekday)) + ' — ' + (s.course_code||'') + cls + ' ' + s.start_time + '–' + s.end_time + lect;
-        ul.appendChild(li);
-      });
-    }catch(e){ console.error(e); }
-  }
-
-  document.getElementById('refreshSchedulesBtn')?.addEventListener('click', ()=> fetchSchedules());
-  document.getElementById('createScheduleBtn')?.addEventListener('click', async ()=>{
-    const payload = {
-      course_id: document.getElementById('schedCourse').value,
-      class_id: document.getElementById('schedClass') ? document.getElementById('schedClass').value : null,
-      lecturer_username: document.getElementById('schedLecturer') ? document.getElementById('schedLecturer').value : null,
-      date: document.getElementById('schedDate').value || null,
-      weekday: document.getElementById('schedWeekday').value || null,
-      start_time: document.getElementById('schedStart').value,
-      end_time: document.getElementById('schedEnd').value,
-      location_lat: document.getElementById('schedLat').value || '',
-      location_lng: document.getElementById('schedLng').value || '',
-      location_radius_metres: document.getElementById('schedRadius') ? document.getElementById('schedRadius').value : 100,
-    };
-    try{
-      const res = await fetch('{% url "accounts:dashboard_schedules_create" %}', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
-        credentials: 'same-origin',
-        body: JSON.stringify(payload),
-      });
-      const j = await res.json();
-      if(!res.ok) throw new Error(j.detail || 'Failed to create schedule');
-      alert('Schedule created');
-      fetchSchedules();
-    }catch(e){ alert('Create failed: '+e.message); }
-  });
-
-  // hide weekday selector when a one-off date is chosen
-  const schedDateEl = document.getElementById('schedDate');
-  const schedWeekdayEl = document.getElementById('schedWeekday');
-  schedDateEl?.addEventListener('change', ()=>{
-    if(schedDateEl.value) schedWeekdayEl.parentElement.style.display='none';
-    else schedWeekdayEl.parentElement.style.display='block';
-  });
 
   // ── Live Sessions poller ─────────────────────────────────────────────────
   (function () {
@@ -417,8 +239,5 @@
       }
     });
   })();
-
-  // auto-load schedules on page load
-  window.addEventListener('load', ()=>{ fetchSchedules(); });
 </script>
 {% endblock %}

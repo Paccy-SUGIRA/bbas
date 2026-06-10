@@ -1,0 +1,701 @@
+{% extends 'base.html' %}
+
+{% block title %}Admin Analytics{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="row">
+    {% include 'accounts/admin_sidebar.html' %}
+
+    <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4 py-3">
+      <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+        <h1 class="h3 mb-0">Attendance Analytics & Schedules</h1>
+        <div class="d-flex gap-2">
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts:dashboard' %}">Back to Dashboard</a>
+          <form action="{% url 'accounts:logout' %}" method="post" class="d-inline">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Log out">Logout</button>
+          </form>
+        </div>
+      </div>
+
+      <ul class="nav nav-pills mb-3" id="analyticsTabs" role="tablist" aria-label="Analytics sections">
+        <li class="nav-item" role="presentation">
+          <button class="nav-link active" id="tab-analytics" data-bs-toggle="tab" data-bs-target="#panel-analytics" type="button" aria-controls="panel-analytics" aria-selected="true">Analytics</button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" id="tab-schedules" data-bs-toggle="tab" data-bs-target="#panel-schedules" type="button" aria-controls="panel-schedules" aria-selected="false">Schedules</button>
+        </li>
+      </ul>
+
+      <div class="tab-content" id="analyticsTabContent">
+        {# ── ANALYTICS TAB ── #}
+        <div class="tab-pane fade show active" id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics">
+          <div class="card">
+            <div class="card-header bg-white fw-semibold">Attendance Analytics</div>
+            <div class="card-body">
+              <div class="row g-3 mb-4">
+                <div class="col-sm-4">
+                  <label class="form-label">Department</label>
+                  <select id="analyticsDepartment" class="form-select">
+                    <option value="">All departments</option>
+                    {% for dept in departments %}
+                      <option value="{{ dept.id }}">{{ dept.code }} - {{ dept.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label">Option</label>
+                  <select id="analyticsOption" class="form-select">
+                    <option value="">All options</option>
+                    {% for opt in options %}
+                      <option value="{{ opt.id }}" data-department="{{ opt.department_id }}">{{ opt.department__code }} / {{ opt.code }} - {{ opt.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label">Class</label>
+                  <select id="analyticsClass" class="form-select">
+                    <option value="">All classes</option>
+                    {% for cls in classes %}
+                      <option value="{{ cls.id }}" data-option="{{ cls.option_id }}">{{ cls.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <div class="d-flex flex-wrap gap-2 align-items-center mb-4">
+                <button id="loadAttendanceAnalyticsBtn" type="button" class="btn btn-primary">Load Analytics</button>
+                <button id="exportAttendanceCsvBtn" type="button" class="btn btn-outline-secondary">Export CSV</button>
+                <button class="btn btn-outline-info btn-sm" data-bs-toggle="tab" data-bs-target="#panel-schedules" role="tab" aria-controls="panel-schedules" aria-selected="false">View Schedules</button>
+                <span id="analyticsMessage" class="text-muted small"></span>
+              </div>
+
+              <div class="row g-3 mb-4">
+                <div class="col-sm-4">
+                  <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Attendance Rate</div>
+                    <div id="analyticsRate" class="fs-4 fw-bold">—</div>
+                  </div>
+                </div>
+                <div class="col-sm-4">
+                  <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Total Classes</div>
+                    <div id="analyticsClasses" class="fs-4 fw-bold">—</div>
+                  </div>
+                </div>
+                <div class="col-sm-4">
+                  <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Total Slots</div>
+                    <div id="analyticsSlots" class="fs-4 fw-bold">—</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <div class="border rounded p-3 bg-white">
+                    <div class="text-muted small mb-3">Department Attendance</div>
+                    <div id="departmentAttendanceChart" style="height:220px;"></div>
+                  </div>
+                </div>
+                <div class="col-md-6">
+                  <div class="border rounded p-3 bg-white">
+                    <div class="text-muted small mb-3">Option Attendance</div>
+                    <div id="optionAttendanceChart" style="height:220px;"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row g-3 mt-3">
+                <div class="col-12">
+                  <div class="border rounded p-3 bg-white">
+                    <div class="text-muted small mb-3">Class Attendance</div>
+                    <div id="classAttendanceChart" style="height:220px;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {# ── SCHEDULES TAB ── #}
+        <div class="tab-pane fade" id="panel-schedules" role="tabpanel" aria-labelledby="tab-schedules">
+          <div class="row g-4">
+            <div class="col-lg-6">
+              <div class="card mb-3">
+                <div class="card-header bg-white fw-semibold">Generate Sessions from Timetable</div>
+                <div class="card-body">
+                  <form id="generateSessionsForm" class="row g-3">
+                    {% csrf_token %}
+                    <div class="col-md-6">
+                      <label class="form-label">From</label>
+                      <input id="genFrom" type="date" class="form-control" required />
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">To</label>
+                      <input id="genTo" type="date" class="form-control" required />
+                    </div>
+                    <div class="col-12 d-flex gap-2">
+                      <button id="previewGenerateBtn" type="button" class="btn btn-outline-primary btn-sm">Preview (dry-run)</button>
+                      <button id="runGenerateBtn" type="button" class="btn btn-primary btn-sm">Run</button>
+                    </div>
+                  </form>
+                  <div class="mt-3">
+                    <pre id="generateOutput" class="small bg-light p-2" style="max-height:150px;overflow:auto;"></pre>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header bg-white fw-semibold">Existing Schedules</div>
+                <div class="card-body p-2">
+                  <div id="scheduleCalendar"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="card">
+                <div class="card-header bg-white fw-semibold">Create Schedule</div>
+                <div class="card-body">
+                  <form id="createScheduleForm" class="row g-2">
+                    {% csrf_token %}
+                    <div class="col-12">
+                      <select id="schedCourse" class="form-select form-select-sm">
+                        <option value="">Course</option>
+                        {% for course in courses %}
+                          <option value="{{ course.id }}">{{ course.code }} - {{ course.name }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="col-12">
+                      <select id="schedClass" class="form-select form-select-sm">
+                        <option value="">Class</option>
+                        {% for cls in classes %}
+                          <option value="{{ cls.id }}">{{ cls.name }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="col-12">
+                      <div class="input-group input-group-sm">
+                        <input id="schedStart" type="time" class="form-control" placeholder="Start" />
+                        <span class="input-group-text">–</span>
+                        <input id="schedEnd" type="time" class="form-control" placeholder="End" />
+                      </div>
+                    </div>
+                    <div class="col-12">
+                      <select id="schedWeekday" class="form-select form-select-sm">
+                        <option value="">One-off</option>
+                        <option value="0">Monday</option>
+                        <option value="1">Tuesday</option>
+                        <option value="2">Wednesday</option>
+                        <option value="3">Thursday</option>
+                        <option value="4">Friday</option>
+                        <option value="5">Saturday</option>
+                        <option value="6">Sunday</option>
+                      </select>
+                    </div>
+                    <div class="col-12">
+                      <input id="schedDate" type="date" class="form-control form-control-sm" />
+                    </div>
+                    <div class="col-12 d-flex gap-2">
+                      <button id="createScheduleBtn" type="button" class="btn btn-primary btn-sm flex-grow-1">Create</button>
+                      <button id="refreshSchedulesBtn" type="button" class="btn btn-outline-secondary btn-sm">Refresh</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="row mt-4">
+            <div class="col-12 d-flex gap-2 justify-content-center">
+              <button class="btn btn-outline-primary btn-sm" data-bs-toggle="tab" data-bs-target="#panel-analytics" role="tab" aria-controls="panel-analytics" aria-selected="false">Back to Analytics</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  function getCsrfToken() {
+    return document.cookie.match('(^|;)\\s*csrftoken\\s*=\\s*([^;]+)')?.pop();
+  }
+
+  // ── ANALYTICS CHARTS ──
+  let departmentAttendanceChart = null;
+  let optionAttendanceChart = null;
+  let classAttendanceChart = null;
+
+  function getAttendanceAnalyticsParams() {
+    const department_id = document.getElementById('analyticsDepartment')?.value || '';
+    const option_id = document.getElementById('analyticsOption')?.value || '';
+    const class_id = document.getElementById('analyticsClass')?.value || '';
+    const params = {};
+    if (department_id) params.department_id = department_id;
+    if (option_id) params.option_id = option_id;
+    if (class_id) params.class_id = class_id;
+    return params;
+  }
+
+  function getAnalyticsCellText(summary) {
+    if (!summary) return { rate: '—', classes: '—', slots: '—' };
+    return {
+      rate: summary.overall_rate != null ? `${summary.overall_rate}%` : '—',
+      classes: summary.total_classes != null ? summary.total_classes : '—',
+      slots: summary.total_slots != null ? summary.total_slots : '—',
+    };
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  function limitChartData(labels, values, maxBars = 20) {
+    if (!Array.isArray(labels) || !Array.isArray(values)) return { labels, values };
+    if (labels.length <= maxBars) return { labels, values };
+    const pairs = labels.map((l, i) => ({ label: l, value: Number(values[i] || 0) }));
+    pairs.sort((a, b) => b.value - a.value);
+    const top = pairs.slice(0, maxBars - 1);
+    const rest = pairs.slice(maxBars - 1);
+    const otherValue = rest.reduce((s, p) => s + p.value, 0);
+    top.push({ label: 'Other', value: otherValue });
+    return { labels: top.map(p => p.label), values: top.map(p => p.value) };
+  }
+
+  function renderAttendanceChart(containerId, labels, values) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.innerHTML = '';
+    const limited = limitChartData(labels, values, 20);
+    const items = limited.labels.map((label, i) => ({ label, value: Number(limited.values[i] || 0) }));
+    if (items.length === 0) {
+      container.innerHTML = '<div class="text-muted small py-4">No data to display.</div>';
+      return;
+    }
+    const maxVal = Math.max(...items.map(i => i.value), 1);
+    const svgW = container.clientWidth || 600;
+    const svgH = 220;
+    const padL = 36, padR = 12, padT = 8, padB = 60;
+    const chartW = svgW - padL - padR;
+    const chartH = svgH - padT - padB;
+    const barCount = items.length;
+    const barGap = Math.max(4, Math.min(20, chartW / barCount * 0.3));
+    const barW = Math.max(8, (chartW - barGap * (barCount + 1)) / barCount);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', svgH);
+    svg.setAttribute('viewBox', `0 0 ${svgW} ${svgH}`);
+    svg.style.display = 'block';
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + chartH - (chartH * (i / 4));
+      const line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', padL);
+      line.setAttribute('y1', y);
+      line.setAttribute('x2', padL + chartW);
+      line.setAttribute('y2', y);
+      line.setAttribute('stroke', '#e9ecef');
+      line.setAttribute('stroke-width', '1');
+      svg.appendChild(line);
+      const txt = document.createElementNS(ns, 'text');
+      txt.setAttribute('x', padL - 6);
+      txt.setAttribute('y', y + 4);
+      txt.setAttribute('text-anchor', 'end');
+      txt.setAttribute('font-size', '11');
+      txt.setAttribute('fill', '#6c757d');
+      txt.textContent = Math.round(maxVal * (i / 4)) + '%';
+      svg.appendChild(txt);
+    }
+    items.forEach((item, idx) => {
+      const x = padL + barGap + idx * (barW + barGap);
+      const h = Math.max(2, (item.value / maxVal) * chartH);
+      const y = padT + chartH - h;
+      const rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('x', x);
+      rect.setAttribute('y', y);
+      rect.setAttribute('width', barW);
+      rect.setAttribute('height', h);
+      rect.setAttribute('fill', 'rgba(13,110,253,0.7)');
+      rect.setAttribute('rx', '2');
+      svg.appendChild(rect);
+      const valTxt = document.createElementNS(ns, 'text');
+      valTxt.setAttribute('x', x + barW / 2);
+      valTxt.setAttribute('y', y - 4);
+      valTxt.setAttribute('text-anchor', 'middle');
+      valTxt.setAttribute('font-size', '10');
+      valTxt.setAttribute('fill', '#495057');
+      valTxt.textContent = item.value != null ? item.value + '%' : '—';
+      svg.appendChild(valTxt);
+      const lbl = document.createElementNS(ns, 'text');
+      lbl.setAttribute('x', x + barW / 2);
+      lbl.setAttribute('y', padT + chartH + 14);
+      lbl.setAttribute('text-anchor', 'middle');
+      lbl.setAttribute('font-size', '10');
+      lbl.setAttribute('fill', '#6c757d');
+      const raw = escapeHtml(item.label);
+      lbl.textContent = raw.length > 10 ? raw.slice(0, 9) + '…' : raw;
+      lbl.setAttribute('title', raw);
+      svg.appendChild(lbl);
+    });
+    container.appendChild(svg);
+  }
+
+  function clearChartPlaceholder(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.querySelector('.chart-placeholder')?.remove();
+  }
+
+  function showChartPlaceholder(containerId, message) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.innerHTML = '';
+    const placeholder = document.createElement('div');
+    placeholder.className = 'chart-placeholder text-center text-muted small py-4';
+    placeholder.textContent = message;
+    container.appendChild(placeholder);
+  }
+
+  function updateAnalyticsSelectors() {
+    const departmentId = document.getElementById('analyticsDepartment')?.value || '';
+    const optionSelect = document.getElementById('analyticsOption');
+    const classSelect = document.getElementById('analyticsClass');
+
+    if (optionSelect) {
+      for (const optionEl of optionSelect.options) {
+        if (!optionEl.value) {
+          optionEl.hidden = false;
+          continue;
+        }
+        optionEl.hidden = departmentId && optionEl.dataset.department !== departmentId;
+      }
+      if (departmentId && optionSelect.value && optionSelect.selectedOptions[0]?.hidden) {
+        optionSelect.value = '';
+      }
+    }
+
+    if (classSelect) {
+      const optionId = optionSelect?.value || '';
+      for (const classEl of classSelect.options) {
+        if (!classEl.value) {
+          classEl.hidden = false;
+          continue;
+        }
+        classEl.hidden = optionId && classEl.dataset.option !== optionId;
+      }
+      if (optionId && classSelect.value && classSelect.selectedOptions[0]?.hidden) {
+        classSelect.value = '';
+      }
+    }
+  }
+
+  async function loadAttendanceAnalytics() {
+    const params = getAttendanceAnalyticsParams();
+    const query = new URLSearchParams(params).toString();
+    const messageEl = document.getElementById('analyticsMessage');
+    if (messageEl) messageEl.textContent = 'Loading analytics…';
+
+    try {
+      const url = '{% url "accounts:dashboard_attendance_analytics_api" %}' + (query ? `?${query}` : '');
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('Failed to load analytics');
+      const data = await res.json();
+      const isClass = Boolean(params.class_id);
+      const isOption = Boolean(params.option_id);
+      const isDepartment = Boolean(params.department_id);
+      const rateEl = document.getElementById('analyticsRate');
+      const classesEl = document.getElementById('analyticsClasses');
+      const slotsEl = document.getElementById('analyticsSlots');
+
+      clearChartPlaceholder('departmentAttendanceChart');
+      clearChartPlaceholder('optionAttendanceChart');
+      clearChartPlaceholder('classAttendanceChart');
+      if (isClass && data.class) {
+        const summary = data.class;
+        const metrics = getAnalyticsCellText(summary);
+        if (rateEl) rateEl.textContent = metrics.rate;
+        if (classesEl) classesEl.textContent = '1';
+        if (slotsEl) slotsEl.textContent = summary.total_slots != null ? summary.total_slots : '—';
+        const labels = summary.courses.map(c => c.course_code);
+        const values = summary.courses.map(c => c.attendance_rate != null ? c.attendance_rate : 0);
+        showChartPlaceholder('departmentAttendanceChart', 'Select filters to view data.');
+        showChartPlaceholder('optionAttendanceChart', 'Select filters to view data.');
+        renderAttendanceChart('classAttendanceChart', labels, values);
+      } else if (isOption && data.option) {
+        const summary = data.option;
+        const metrics = getAnalyticsCellText(summary);
+        if (rateEl) rateEl.textContent = metrics.rate;
+        if (classesEl) classesEl.textContent = summary.total_classes != null ? summary.total_classes : '—';
+        if (slotsEl) slotsEl.textContent = summary.total_slots != null ? summary.total_slots : '—';
+
+        const labels = summary.classes.map(c => c.class_name || c.class_id);
+        const values = summary.classes.map(c => c.overall_rate != null ? c.overall_rate : 0);
+        renderAttendanceChart('departmentAttendanceChart', labels, values);
+        renderAttendanceChart('optionAttendanceChart', labels, values);
+        showChartPlaceholder('classAttendanceChart', 'Select a class to view course attendance.');
+      } else if (isDepartment && data.department) {
+        const summary = data.department;
+        const metrics = getAnalyticsCellText(summary);
+        if (rateEl) rateEl.textContent = metrics.rate;
+        if (classesEl) classesEl.textContent = summary.total_classes != null ? summary.total_classes : '—';
+        if (slotsEl) slotsEl.textContent = summary.total_slots != null ? summary.total_slots : '—';
+
+        const labels = summary.classes.map(c => c.class_name || c.class_id);
+        const values = summary.classes.map(c => c.overall_rate != null ? c.overall_rate : 0);
+        renderAttendanceChart('departmentAttendanceChart', labels, values);
+        showChartPlaceholder('optionAttendanceChart', 'Select an option to view option attendance details.');
+        showChartPlaceholder('classAttendanceChart', 'Select a class to view course attendance.');
+      } else {
+        if (rateEl) rateEl.textContent = '—';
+        if (classesEl) classesEl.textContent = '—';
+        if (slotsEl) slotsEl.textContent = '—';
+        showChartPlaceholder('departmentAttendanceChart', 'Select filters and load analytics.');
+        showChartPlaceholder('optionAttendanceChart', 'Select filters and load analytics.');
+        showChartPlaceholder('classAttendanceChart', 'Select filters and load analytics.');
+      }
+
+      if (messageEl) messageEl.textContent = `Analytics loaded ${new Date().toLocaleTimeString()}`;
+    } catch (error) {
+      console.error(error);
+      if (document.getElementById('analyticsMessage')) {
+        document.getElementById('analyticsMessage').textContent = 'Failed to load analytics.';
+      }
+    }
+  }
+
+  document.getElementById('analyticsDepartment')?.addEventListener('change', ()=>{
+    updateAnalyticsSelectors();
+  });
+  document.getElementById('analyticsOption')?.addEventListener('change', ()=>{
+    updateAnalyticsSelectors();
+  });
+
+  document.getElementById('loadAttendanceAnalyticsBtn')?.addEventListener('click', ()=>{
+    loadAttendanceAnalytics();
+  });
+
+  document.getElementById('exportAttendanceCsvBtn')?.addEventListener('click', ()=>{
+    const params = new URLSearchParams(getAttendanceAnalyticsParams()).toString();
+    const url = '{% url "accounts:dashboard_attendance_export_csv" %}' + (params ? `?${params}` : '');
+    window.location.href = url;
+  });
+
+  // ── SCHEDULES MANAGEMENT ──
+  async function fetchSchedules(){
+    try{
+      const res = await fetch('{% url "accounts:dashboard_schedules_api" %}');
+      if(!res.ok) throw new Error('Failed');
+      const schedules = await res.json();
+      renderSchedulesCalendar(schedules);
+    }catch(e){ console.error(e); }
+  }
+
+  function renderSchedulesCalendar(schedules) {
+    const container = document.getElementById('scheduleCalendar');
+    if (!schedules || schedules.length === 0) {
+      container.innerHTML = '<div class="text-muted small p-3">No schedules created yet.</div>';
+      return;
+    }
+
+    const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const visibleWeekdays = [1, 2, 3, 4, 5];
+
+    function getMonday(date) {
+      const d = new Date(date);
+      const day = d.getDay();
+      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+      d.setDate(diff);
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+
+    function formatKey(date) {
+      return date.toISOString().slice(0, 10);
+    }
+
+    function formatLabel(date) {
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    const schedulesByDate = {};
+    let minDate = null;
+    let maxDate = null;
+
+    schedules.forEach(schedule => {
+      const d = schedule.date ? new Date(schedule.date + 'T00:00:00') : new Date();
+      const key = formatKey(d);
+      if (!schedulesByDate[key]) schedulesByDate[key] = [];
+      schedulesByDate[key].push(schedule);
+      if (!minDate || d < minDate) minDate = d;
+      if (!maxDate || d > maxDate) maxDate = d;
+    });
+
+    if (!minDate) {
+      container.innerHTML = '<div class="text-muted small p-3">No schedules with dates.</div>';
+      return;
+    }
+
+    const rows = [];
+    let current = getMonday(minDate);
+    const endDate = getMonday(maxDate);
+
+    while (current <= endDate) {
+      const week = [];
+      visibleWeekdays.forEach(dayIndex => {
+        const day = new Date(current);
+        day.setDate(current.getDate() + dayIndex - 1);
+        const key = formatKey(day);
+        week.push({
+          date: day,
+          schedules: schedulesByDate[key] || [],
+          label: formatLabel(day),
+        });
+      });
+      rows.push({ start: formatLabel(current), days: week });
+      current.setDate(current.getDate() + 7);
+    }
+
+    let html = '<table class="table table-bordered table-sm mb-0"><thead><tr><th class="text-center bg-light small">Week</th>';
+    visibleWeekdays.forEach(dayIndex => {
+      html += `<th class="text-center bg-light small">${weekdayNames[dayIndex]}</th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    rows.forEach(row => {
+      html += `<tr><td class="align-top small"><strong>${row.start}</strong></td>`;
+      row.days.forEach(day => {
+        html += '<td class="align-top p-2" style="min-width:140px;max-height:200px;overflow-y:auto;">';
+        html += `<div class="text-muted small mb-1">${day.label}</div>`;
+        if (day.schedules.length === 0) {
+          html += '<div class="text-muted small">—</div>';
+        } else {
+          day.schedules.forEach(s => {
+            const courseCode = s.course_code || 'N/A';
+            const className = s.academic_class ? ` <small class="text-muted">${s.academic_class.name}</small>` : '';
+            const lecturer = s.lecturer_username ? ` <small class="text-muted">${s.lecturer_username}</small>` : '';
+            html += `<div class="mb-2 p-1 border rounded small"><div class="fw-semibold">${courseCode}${className}</div><div>${s.start_time}–${s.end_time}</div>${lecturer}</div>`;
+          });
+        }
+        html += '</td>';
+      });
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
+  // Generate sessions handlers
+  document.getElementById('previewGenerateBtn')?.addEventListener('click', async ()=>{
+    const from = document.getElementById('genFrom').value;
+    const to = document.getElementById('genTo').value;
+    if(!from || !to){ alert('Please select both from and to dates'); return; }
+    try{
+      const res = await fetch('{% url "accounts:dashboard_schedules_generate_preview" %}', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
+        credentials: 'same-origin',
+        body: JSON.stringify({from: from, to: to}),
+      });
+      const j = await res.json();
+      if(!res.ok) throw new Error(j.detail || j.error || 'Preview failed');
+      document.getElementById('generateOutput').textContent = j.output || JSON.stringify(j, null, 2);
+    }catch(e){ alert('Preview failed: '+e.message); }
+  });
+
+  document.getElementById('runGenerateBtn')?.addEventListener('click', async ()=>{
+    if(!confirm('Run generation now? This will create sessions.')) return;
+    const from = document.getElementById('genFrom').value;
+    const to = document.getElementById('genTo').value;
+    if(!from || !to){ alert('Please select both from and to dates'); return; }
+    try{
+      const res = await fetch('{% url "accounts:dashboard_schedules_generate_run" %}', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
+        credentials: 'same-origin',
+        body: JSON.stringify({from: from, to: to}),
+      });
+      const j = await res.json();
+      if(!res.ok) throw new Error(j.detail || j.error || 'Run failed');
+      document.getElementById('generateOutput').textContent = j.output || JSON.stringify(j, null, 2);
+      fetchSchedules();
+    }catch(e){ alert('Run failed: '+e.message); }
+  });
+
+  document.getElementById('createScheduleBtn')?.addEventListener('click', async ()=>{
+    const payload = {
+      course_id: document.getElementById('schedCourse').value,
+      class_id: document.getElementById('schedClass') ? document.getElementById('schedClass').value : null,
+      date: document.getElementById('schedDate').value || null,
+      weekday: document.getElementById('schedWeekday').value || null,
+      start_time: document.getElementById('schedStart').value,
+      end_time: document.getElementById('schedEnd').value,
+      location_lat: document.getElementById('schedLat')?.value || '',
+      location_lng: document.getElementById('schedLng')?.value || '',
+      location_radius_metres: document.getElementById('schedRadius')?.value || 100,
+    };
+    try{
+      const res = await fetch('{% url "accounts:dashboard_schedules_create" %}', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json','X-CSRFToken': getCsrfToken()},
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+      const j = await res.json();
+      if(!res.ok) throw new Error(j.detail || 'Failed to create schedule');
+      alert('Schedule created');
+      fetchSchedules();
+    }catch(e){ alert('Create failed: '+e.message); }
+  });
+
+  document.getElementById('refreshSchedulesBtn')?.addEventListener('click', ()=> fetchSchedules());
+
+  // Hide date selector when a recurring weekday is chosen
+  const schedDateEl = document.getElementById('schedDate');
+  const schedWeekdayEl = document.getElementById('schedWeekday');
+  schedWeekdayEl?.addEventListener('change', ()=>{
+    if(schedWeekdayEl.value) schedDateEl.parentElement.style.display='none';
+    else schedDateEl.parentElement.style.display='block';
+  });
+
+  // On page load
+  window.addEventListener('load', ()=>{ fetchSchedules(); });
+
+  function activateAdminAnalyticsTabFromHashOrQuery() {
+    const hash = window.location.hash.toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
+    
+    let targetButtonId = null;
+    if (hash === '#schedules' || requestedTab === 'schedules') {
+      targetButtonId = 'tab-schedules';
+    } else if (hash === '#analytics' || requestedTab === 'analytics') {
+      targetButtonId = 'tab-analytics';
+    }
+    
+    if (!targetButtonId) {
+      return;
+    }
+    
+    // Use a small delay to ensure Bootstrap is loaded and DOM is ready
+    setTimeout(() => {
+      const button = document.getElementById(targetButtonId);
+      if (button && window.bootstrap) {
+        try {
+          const tab = new window.bootstrap.Tab(button);
+          tab.show();
+        } catch(e) {
+          console.log('Tab activation error:', e);
+        }
+      }
+    }, 100);
+  }
+
+  window.addEventListener('load', activateAdminAnalyticsTabFromHashOrQuery);
+</script>
+{% endblock %}

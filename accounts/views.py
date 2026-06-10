@@ -36,11 +36,10 @@ import io
 from .serializers import AdminUserCreateSerializer
 from accounts.permissions import IsAdmin
 from django.contrib.auth import get_user_model
-from attendance.models import AcademicClass, AcademicDepartment
+from attendance.models import AcademicClass, AcademicDepartment, ProgramOption
 
 from accounts.models import CustomUser
 from attendance.models import Course, Session, AttendanceRecord
-from attendance.models import AcademicClass
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -149,6 +148,124 @@ def _session_attendance_rate(session):
     return round(covered_seconds / total_slots * 100, 2)
 
 
+def _course_attendance_for_class(course, class_id):
+    students = CustomUser.objects.filter(
+        models.Q(classes__id=class_id) |
+        models.Q(enrolled_courses=course) |
+        models.Q(classes__courses=course),
+        role='STUDENT',
+    ).distinct()
+    sessions = list(course.sessions.all())
+    total_seconds = sum(_session_duration_seconds(s) for s in sessions)
+    covered_sum = 0.0
+    student_summaries = []
+    for stu in students:
+        stu_covered = 0.0
+        for s in sessions:
+            records = {r.student_id: r for r in s.attendance_records.all()}
+            score, _ = _session_score_from_record(s, records.get(stu.id))
+            duration = _session_duration_seconds(s)
+            stu_covered += score * duration
+        rate = (stu_covered / total_seconds * 100) if total_seconds else None
+        student_summaries.append({
+            'student_id': str(stu.id),
+            'username': stu.username,
+            'covered_seconds': round(stu_covered, 2),
+            'rate': round(rate, 2) if rate is not None else None,
+        })
+        covered_sum += stu_covered
+    total_slots = total_seconds * students.count() if students.exists() and sessions else 0.0
+    class_rate = (covered_sum / total_slots * 100) if total_slots else None
+    return {
+        'course_id': str(course.id),
+        'course_code': course.code,
+        'course_name': course.name,
+        'class_id': str(class_id),
+        'total_students': students.count(),
+        'total_sessions': len(sessions),
+        'total_seconds': round(total_seconds, 2),
+        'total_slots': round(total_slots, 2),
+        'covered_seconds': round(covered_sum, 2),
+        'attendance_rate': round(class_rate, 2) if class_rate is not None else None,
+        'student_summaries': student_summaries,
+    }
+
+
+def _class_attendance_all_courses(class_id):
+    courses = Course.objects.filter(
+        models.Q(classes__id=class_id) | models.Q(schedules__academic_class_id=class_id)
+    ).distinct()
+    course_summaries = []
+    all_score = 0.0
+    all_slots = 0
+    for c in courses:
+        summary = _course_attendance_for_class(c, class_id)
+        course_summaries.append(summary)
+        all_score += summary['covered_seconds']
+        all_slots += summary['total_slots']
+    cls = AcademicClass.objects.filter(id=class_id).select_related('option__department').first()
+    overall = (all_score / all_slots * 100) if all_slots else None
+    return {
+        'class_id': str(class_id),
+        'class_name': cls.name if cls else None,
+        'option_id': str(cls.option_id) if cls else None,
+        'option_code': cls.option.code if cls and cls.option else None,
+        'department_code': cls.option.department.code if cls and cls.option and cls.option.department else None,
+        'total_courses': courses.count(),
+        'total_slots': all_slots,
+        'covered_seconds': round(all_score, 2),
+        'overall_rate': round(overall, 2) if overall is not None else None,
+        'courses': course_summaries,
+    }
+
+
+def _option_attendance(option_id):
+    classes = AcademicClass.objects.filter(option_id=option_id).select_related('option__department')
+    class_summaries = []
+    all_score = 0.0
+    all_slots = 0
+    for cls in classes:
+        summary = _class_attendance_all_courses(str(cls.id))
+        class_summaries.append(summary)
+        all_score += summary['covered_seconds']
+        all_slots += summary['total_slots']
+    overall = (all_score / all_slots * 100) if all_slots else None
+    return {
+        'option_id': str(option_id),
+        'option_code': classes.first().option.code if classes.exists() else None,
+        'option_name': classes.first().option.name if classes.exists() else None,
+        'department_code': classes.first().option.department.code if classes.exists() else None,
+        'total_classes': classes.count(),
+        'total_slots': all_slots,
+        'covered_seconds': round(all_score, 2),
+        'overall_rate': round(overall, 2) if overall is not None else None,
+        'classes': class_summaries,
+    }
+
+
+def _department_attendance(department_id):
+    classes = AcademicClass.objects.filter(option__department_id=department_id).select_related('option__department')
+    class_summaries = []
+    all_score = 0.0
+    all_slots = 0
+    for cls in classes:
+        summary = _class_attendance_all_courses(str(cls.id))
+        class_summaries.append(summary)
+        all_score += summary['covered_seconds']
+        all_slots += summary['total_slots']
+    overall = (all_score / all_slots * 100) if all_slots else None
+    return {
+        'department_id': str(department_id),
+        'department_code': classes.first().option.department.code if classes.exists() else None,
+        'department_name': classes.first().option.department.name if classes.exists() else None,
+        'total_classes': classes.count(),
+        'total_slots': all_slots,
+        'covered_seconds': round(all_score, 2),
+        'overall_rate': round(overall, 2) if overall is not None else None,
+        'classes': class_summaries,
+    }
+
+
 def _sync_course_students_for_classes(classes):
     class_ids = [cls.id for cls in classes]
     if not class_ids:
@@ -238,6 +355,10 @@ def dashboard_view(request):
             for session in recent_sessions
         ]
         classes = list(AcademicClass.objects.select_related('option__department').order_by('name'))
+        departments = list(AcademicDepartment.objects.order_by('code').values('id', 'code', 'name'))
+        options = list(ProgramOption.objects.select_related('department').order_by('department__code', 'code').values(
+            'id', 'code', 'name', 'department_id', 'department__code'
+        ))
         lecturers = list(CustomUser.objects.filter(role='LECTURER').order_by('username'))
         context = {
             'user_count': user_count,
@@ -248,6 +369,8 @@ def dashboard_view(request):
             'avg_attendance_rate': avg_attendance_rate,
             'recent_activities': recent_activities,
             'classes': classes,
+            'departments': departments,
+            'options': options,
             'lecturers': lecturers,
         }
         return render(request, 'accounts/dashboard_admin.html', context)
@@ -523,6 +646,133 @@ class AdminSchedulesAPI(APIView):
         return Response(out)
 
 
+class AdminAttendanceAnalyticsAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if getattr(request.user, 'role', '') != 'ADMIN':
+            return Response({'detail': 'Forbidden'}, status=403)
+
+        department_id = request.GET.get('department_id')
+        option_id = request.GET.get('option_id')
+        class_id = request.GET.get('class_id')
+
+        departments = list(AcademicDepartment.objects.order_by('code').values('id', 'code', 'name'))
+        options = list(ProgramOption.objects.select_related('department').order_by('department__code', 'code').values(
+            'id', 'code', 'name', 'department_id', 'department__code'
+        ))
+        classes = list(AcademicClass.objects.select_related('option__department').order_by('name').values(
+            'id', 'name', 'option_id', 'option__code', 'option__department_id', 'option__department__code'
+        ))
+
+        out = {'departments': departments, 'options': options, 'classes': classes}
+        if department_id:
+            out['department'] = _department_attendance(department_id)
+        if option_id:
+            out['option'] = _option_attendance(option_id)
+        if class_id:
+            out['class'] = _class_attendance_all_courses(class_id)
+        return Response(out)
+
+
+@login_required
+@user_passes_test(lambda u: getattr(u, 'role', '') == 'ADMIN')
+def admin_attendance_export_csv(request):
+    department_id = request.GET.get('department_id')
+    option_id = request.GET.get('option_id')
+    class_id = request.GET.get('class_id')
+
+    rows = []
+    title = 'attendance'
+    if class_id:
+        try:
+            ac = AcademicClass.objects.select_related('option__department').get(id=class_id)
+            summary = _class_attendance_all_courses(class_id)
+            dept_name = ac.option.department.name if ac.option and ac.option.department else 'N/A'
+            opt_name = ac.option.name if ac.option else 'N/A'
+            class_name = ac.name
+            title = f'{dept_name}_{opt_name}_{class_name}_attendance'
+            rows.append([
+                '# Department', '# Option', '# Class', '',
+                'Course Code', 'Course Name', 'Rate (%)', 'Total Students', 'Total Sessions', 'Total Slots', 'Covered Seconds'
+            ])
+            for course in summary['courses']:
+                rows.append([
+                    dept_name, opt_name, class_name, '',
+                    course['course_code'],
+                    course['course_name'],
+                    course['attendance_rate'] if course['attendance_rate'] is not None else '',
+                    course['total_students'],
+                    course['total_sessions'],
+                    course['total_slots'],
+                    course['covered_seconds'],
+                ])
+        except AcademicClass.DoesNotExist:
+            rows.append(['Error', 'Class not found'])
+    elif option_id:
+        try:
+            opt = ProgramOption.objects.select_related('department').get(id=option_id)
+            summary = _option_attendance(option_id)
+            dept_name = opt.department.name if opt.department else 'N/A'
+            opt_name = opt.name
+            title = f'{dept_name}_{opt_name}_attendance'
+            rows.append([
+                '# Department', '# Option', '',
+                'Class Name', 'Rate (%)', 'Total Courses', 'Total Slots', 'Covered Seconds'
+            ])
+            for cls in summary['classes']:
+                rows.append([
+                    dept_name, opt_name, '',
+                    cls.get('class_name', ''),
+                    cls['overall_rate'] if cls['overall_rate'] is not None else '',
+                    cls['total_courses'],
+                    cls['total_slots'],
+                    cls['covered_seconds'],
+                ])
+        except ProgramOption.DoesNotExist:
+            rows.append(['Error', 'Option not found'])
+    elif department_id:
+        try:
+            dept = AcademicDepartment.objects.get(id=department_id)
+            summary = _department_attendance(department_id)
+            dept_name = dept.name
+            title = f'{dept_name}_attendance'
+            rows.append([
+                '# Department', '',
+                'Class Name', 'Rate (%)', 'Total Courses', 'Total Slots', 'Covered Seconds'
+            ])
+            for cls in summary['classes']:
+                rows.append([
+                    dept_name, '',
+                    cls.get('class_name', ''),
+                    cls['overall_rate'] if cls['overall_rate'] is not None else '',
+                    cls['total_courses'],
+                    cls['total_slots'],
+                    cls['covered_seconds'],
+                ])
+        except AcademicDepartment.DoesNotExist:
+            rows.append(['Error', 'Department not found'])
+    else:
+        departments = AcademicDepartment.objects.order_by('name')
+        rows.append(['Department Name', 'Rate (%)', 'Total Classes', 'Total Slots', 'Covered Seconds'])
+        for dept in departments:
+            summary = _department_attendance(str(dept.id))
+            rows.append([
+                dept.name,
+                summary['overall_rate'] if summary['overall_rate'] is not None else '',
+                summary['total_classes'],
+                summary['total_slots'],
+                summary['covered_seconds'],
+            ])
+
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = f'attachment; filename="{title}.csv"'
+    writer = csv.writer(response)
+    for row in rows:
+        writer.writerow(row)
+    return response
+
+
 @login_required
 @user_passes_test(lambda u: getattr(u, 'role', '') == 'ADMIN')
 @require_http_methods(['POST'])
@@ -770,6 +1020,27 @@ def explorer_view(request):
 def admin_manage_view(request):
     """Render the admin management page for academic structure and users."""
     return render(request, 'accounts/admin_manage.html', {})
+
+
+@login_required
+@user_passes_test(lambda u: getattr(u, 'role', '') == 'ADMIN')
+def admin_analytics_view(request):
+    """Render the admin analytics and schedule management page."""
+    courses = list(Course.objects.select_related('lecturer').order_by('code'))
+    classes = list(AcademicClass.objects.select_related('option__department').order_by('name'))
+    departments = list(AcademicDepartment.objects.order_by('code').values('id', 'code', 'name'))
+    options = list(ProgramOption.objects.select_related('department').order_by('department__code', 'code').values(
+        'id', 'code', 'name', 'department_id', 'department__code'
+    ))
+    lecturers = list(CustomUser.objects.filter(role='LECTURER').order_by('username'))
+    context = {
+        'courses': courses,
+        'classes': classes,
+        'departments': departments,
+        'options': options,
+        'lecturers': lecturers,
+    }
+    return render(request, 'accounts/admin_analytics.html', context)
 
 
 class ExplorerUsersAPI(APIView):
