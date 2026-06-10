@@ -547,12 +547,15 @@ def dashboard_view(request):
             'tx_hash': getattr(getattr(att, 'blockchain_log', None), 'tx_hash', None),
         })
 
+    # Show sessions that are relevant to the student. Some sessions (admin-started
+    # or immediate starts) may not have `scheduled_started_at` set, so include
+    # `started_at` as a fallback when deciding whether a session is active/upcoming.
     student_sessions_qs = (
         Session.objects
         .filter(_student_session_q(request.user), closed_at__isnull=True, expires_at__gte=now)
         .filter(
-            models.Q(is_anchored=True, scheduled_started_at__lte=now) |
-            models.Q(is_anchored=False, scheduled_started_at__gte=now)
+            (models.Q(is_anchored=True) & (models.Q(scheduled_started_at__lte=now) | models.Q(started_at__lte=now))) |
+            (models.Q(is_anchored=False) & (models.Q(scheduled_started_at__gte=now) | models.Q(started_at__gte=now)))
         )
         .distinct()
         .select_related('course')
@@ -1467,9 +1470,13 @@ class LiveSessionsAPI(APIView):
         from attendance.models import CourseSchedule
         from django.db import models as db_models
 
+        # Include live sessions that were opened directly without a scheduled
+        # start timestamp. Some sessions are created or opened by admin/lecturer
+        # and only have `started_at` set, so use it as a fallback.
         active_qs = (
             Session.objects
-            .filter(is_anchored=True, scheduled_started_at__lte=now, expires_at__gte=now)
+            .filter(is_anchored=True, expires_at__gte=now)
+            .filter(db_models.Q(scheduled_started_at__lte=now) | db_models.Q(started_at__lte=now))
             .select_related('course', 'lecturer')
             .order_by('expires_at')
         )
@@ -1617,16 +1624,22 @@ class LiveSessionsAPI(APIView):
         })
 
     def _student_snapshot(self, user, now):
+        # Include sessions that are anchored and either have a scheduled start
+        # or were started directly (started_at). This ensures sessions created
+        # by admins or opened without `scheduled_started_at` still appear for
+        # enrolled students while active.
         open_qs = (
             Session.objects
-            .filter(_student_session_q(user), is_anchored=True, scheduled_started_at__lte=now, expires_at__gte=now)
+            .filter(_student_session_q(user), is_anchored=True, expires_at__gte=now)
+            .filter(models.Q(scheduled_started_at__lte=now) | models.Q(started_at__lte=now))
             .distinct()
             .select_related('course', 'academic_class')
             .order_by('expires_at')
         )
         upcoming_qs = (
             Session.objects
-            .filter(_student_session_q(user), is_anchored=False, closed_at__isnull=True, scheduled_started_at__gte=now)
+            .filter(_student_session_q(user), is_anchored=False, closed_at__isnull=True, )
+            .filter(models.Q(scheduled_started_at__gte=now) | models.Q(started_at__gte=now))
             .distinct()
             .select_related('course', 'academic_class')
             .order_by('scheduled_started_at')[:5]
