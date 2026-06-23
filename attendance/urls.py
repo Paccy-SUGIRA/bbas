@@ -33,6 +33,8 @@ from .views import (
     AdminCourseClassAttendanceView,
     AdminClassAllCoursesAttendanceView,
     AdminOptionAttendanceView,
+    IntegrityAuditSessionsListAPI,
+    IntegrityAuditCoursesListAPI,
 )
 
 urlpatterns = [
@@ -72,4 +74,7 @@ urlpatterns = [
     path('analytics/admin/course/<uuid:course_id>/class/<uuid:class_id>/', AdminCourseClassAttendanceView.as_view(), name='analytics_admin_course_class'),
     path('analytics/admin/class/<uuid:class_id>/', AdminClassAllCoursesAttendanceView.as_view(), name='analytics_admin_class'),
     path('analytics/admin/option/<uuid:option_id>/', AdminOptionAttendanceView.as_view(), name='analytics_admin_option'),
+    # Integrity audit filter APIs
+    path('integrity/sessions/', IntegrityAuditSessionsListAPI.as_view(), name='integrity_sessions'),
+    path('integrity/courses/', IntegrityAuditCoursesListAPI.as_view(), name='integrity_courses'),
 ]

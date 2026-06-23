@@ -1,11 +1,21 @@
 {% extends 'base.html' %}
 
-{% block head %}{% endblock %}
+{% block head %}
+<style>
+  .sidebar-container { background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%); border-right: 1px solid #e2e8f0; }
+  .nav-link { color: #475569; font-weight: 500; padding: 0.625rem 1rem; margin-bottom: 0.25rem; border-radius: 0.5rem; }
+  .nav-link:hover { background-color: #e2e8f0; color: #1e293b; }
+  .nav-link.active { background-color: #2563eb; color: white; }
+  .card { border-radius: 0.75rem; overflow: hidden; }
+  .card-header { border-bottom: 1px solid #e2e8f0; }
+  .table th { font-weight: 600; color: #475569; background: #f8fafc; }
+  #livePulseDot { box-shadow: 0 0 0 3px rgba(25, 135, 84, 0.3); }
+</style>
+{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
   {% block inner_content %}{% endblock %}
 </div>
-{% endblock %}
-
 {% block scripts %}{% endblock %}
+{% endblock %}

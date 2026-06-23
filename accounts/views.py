@@ -8,6 +8,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 from django.shortcuts import render
 import csv
 from io import BytesIO
+from datetime import timedelta
 from django.http import HttpResponse, JsonResponse, HttpResponseBadRequest
 
 # Create your views here.
@@ -39,6 +40,7 @@ from .webauthn import get_webauthn_server, build_registration_options, build_aut
 from accounts.permissions import IsAdmin
 from django.contrib.auth import get_user_model
 from attendance.models import AcademicClass, AcademicDepartment, ProgramOption
+from attendance.utils import build_dynamic_qr_data_uri, get_session_qr_mode
 
 from accounts.models import CustomUser, WebAuthnCredential, FaceProfile
 from attendance.models import Course, Session, AttendanceRecord
@@ -63,10 +65,12 @@ def _student_course_q(user):
 def _student_session_q(user):
     from django.db.models import Q
     return (
-        Q(course__enrolled_students=user) |
-        Q(course__classes__students=user) |
-        Q(course__schedules__academic_class__students=user) |
-        Q(academic_class__students=user)
+        Q(academic_class__students=user) |
+        (Q(academic_class__isnull=True) & (
+            Q(course__enrolled_students=user) |
+            Q(course__classes__students=user) |
+            Q(course__schedules__academic_class__students=user)
+        ))
     )
 
 
@@ -601,11 +605,14 @@ def dashboard_view(request):
         )
         for course in courses:
             course.has_active_session = course.id in active_course_ids
+        grace_cutoff = now - timedelta(minutes=10)
         active_session = Session.objects.filter(
             lecturer=request.user,
             is_active=True,
             started_at__lte=now,
-            expires_at__gte=now,
+        ).filter(
+            models.Q(expires_at__gte=now) |
+            (models.Q(expires_at__gte=grace_cutoff) & models.Q(requires_sign_out=True))
         ).prefetch_related('attendance_records__student').first()
 
         qr_data_uri = None
@@ -625,11 +632,14 @@ def dashboard_view(request):
             'values': [0, 0, 0],
         }
         if active_session:
-            img = qrcode.make(active_session.qr_token)
-            buf = io.BytesIO()
-            img.save(buf, format='PNG')
-            qr_b64 = base64.b64encode(buf.getvalue()).decode('ascii')
-            qr_data_uri = f"data:image/png;base64,{qr_b64}"
+            qr_data_uri = build_dynamic_qr_data_uri(active_session, now=now)
+            qr_mode = get_session_qr_mode(active_session, now=now)
+            if not qr_data_uri and active_session.qr_token:
+                img = qrcode.make(active_session.qr_token)
+                buf = io.BytesIO()
+                img.save(buf, format='PNG')
+                qr_b64 = base64.b64encode(buf.getvalue()).decode('ascii')
+                qr_data_uri = f"data:image/png;base64,{qr_b64}"
 
             attendance_recs = list(active_session.attendance_records.select_related('student').order_by('-submitted_at'))
             active_session_attendance = [
@@ -646,7 +656,12 @@ def dashboard_view(request):
                 for att in attendance_recs
             ]
 
-            expected_students_qs = _course_students_for_attendance(active_session.course).order_by('username')
+            # If this session is for a specific academic class, only expect students
+            # from that class. Otherwise fall back to all course students.
+            if getattr(active_session, 'academic_class', None):
+                expected_students_qs = active_session.academic_class.students.order_by('username')
+            else:
+                expected_students_qs = _course_students_for_attendance(active_session.course).order_by('username')
             expected_students = list(expected_students_qs)
             attended_student_ids = {att.student_id for att in attendance_recs}
             absent_students = [stu.username for stu in expected_students if stu.id not in attended_student_ids]
@@ -680,6 +695,10 @@ def dashboard_view(request):
                 checkout_img.save(checkout_buf, format='PNG')
                 checkout_b64 = base64.b64encode(checkout_buf.getvalue()).decode('ascii')
                 checkout_qr_data_uri = f"data:image/png;base64,{checkout_b64}"
+            elif qr_mode == 'CHECKOUT' and qr_data_uri:
+                # When the session enters checkout mode, show the dynamic checkout QR
+                # if no static checkout QR has been generated.
+                checkout_qr_data_uri = qr_data_uri
 
         context = {
             'courses': courses,
@@ -689,6 +708,7 @@ def dashboard_view(request):
             'active_session_summary': active_session_summary,
             'attendance_completion_chart': attendance_completion_chart,
             'qr_data_uri': qr_data_uri,
+            'qr_mode': qr_mode if active_session else None,
             'checkout_qr_data_uri': checkout_qr_data_uri,
         }
         return render(request, 'accounts/dashboard_lecturer.html', context)
@@ -1723,9 +1743,11 @@ class LiveSessionsAPI(APIView):
     def _lecturer_snapshot(self, user, now):
         from django.db import models as db_models
 
+        grace_cutoff = now - timedelta(minutes=10)
         active_session = (
             Session.objects
-            .filter(lecturer=user, is_anchored=True, started_at__lte=now, expires_at__gte=now)
+            .filter(lecturer=user, is_anchored=True, started_at__lte=now)
+            .filter(models.Q(expires_at__gte=now) | (models.Q(expires_at__gte=grace_cutoff) & models.Q(requires_sign_out=True)))
             .select_related('course', 'academic_class')
             .first()
         )
@@ -1785,6 +1807,8 @@ class LiveSessionsAPI(APIView):
             })
         secs_remaining = max(0, int((active_session.expires_at - now).total_seconds())) if active_session.expires_at else 0
 
+        qr_data_uri = build_dynamic_qr_data_uri(active_session, now=now)
+        qr_mode = get_session_qr_mode(active_session, now=now)
         return Response({
             'role': 'LECTURER',
             'as_of': now.isoformat(),
@@ -1802,6 +1826,8 @@ class LiveSessionsAPI(APIView):
                 'pct': round((present / enrolled) * 100) if enrolled else 0,
                 'requires_sign_out': active_session.requires_sign_out,
                 'location_set': bool(active_session.location_lat and active_session.location_lng),
+                'qr_data_uri': qr_data_uri,
+                'qr_mode': qr_mode,
             },
             'feed': feed,
             'upcoming': None,
@@ -1813,9 +1839,14 @@ class LiveSessionsAPI(APIView):
         # or were started directly (started_at). This ensures sessions created
         # by admins or opened without `scheduled_started_at` still appear for
         # enrolled students while active.
+        grace_cutoff = now - timedelta(minutes=10)
         open_qs = (
             Session.objects
-            .filter(_student_session_q(user), is_anchored=True, expires_at__gte=now)
+            .filter(_student_session_q(user), is_anchored=True)
+            .filter(
+                models.Q(expires_at__gte=now) |
+                (models.Q(expires_at__gte=grace_cutoff) & models.Q(requires_sign_out=True))
+            )
             .filter(models.Q(scheduled_started_at__lte=now) | models.Q(started_at__lte=now))
             .distinct()
             .select_related('course', 'academic_class')
@@ -1863,3 +1894,66 @@ class LiveSessionsAPI(APIView):
             'upcoming_sessions': upcoming_sessions,
             'upcoming_count': len(upcoming_sessions),
         })
+
+
+@login_required
+@user_passes_test(lambda u: getattr(u, 'role', '') == 'ADMIN')
+def integrity_audit_view(request):
+    """Render the attendance integrity audit dashboard."""
+    return render(request, 'accounts/integrity_audit.html')
+
+
+class AttendanceIntegrityCheckAPI(APIView):
+    """
+    Verify integrity of a single attendance record.
+    
+    GET /accounts/dashboard/attendance/verify/{record_id}/
+    
+    Returns hash comparison and tampering status.
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request, record_id):
+        from attendance.integrity import verify_record_integrity
+        result = verify_record_integrity(record_id)
+        return Response(result)
+
+
+class AttendanceIntegrityBatchAPI(APIView):
+    """
+    Verify integrity of multiple attendance records.
+    
+    GET /accounts/dashboard/attendance/verify/batch/
+    Query params:
+        - record_ids: comma-separated list of record IDs
+        - session_id: check all records in a session
+        - course_id: check all records in a course
+        - limit: max records to check (default 100, max 1000)
+    
+    Returns batch summary with per-record results.
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        from attendance.integrity import verify_records_batch
+
+        record_ids_param = request.GET.get('record_ids')
+        session_id = request.GET.get('session_id')
+        course_id = request.GET.get('course_id')
+        try:
+            limit = int(request.GET.get('limit', 100))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be a whole number.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = max(1, min(limit, 1000))
+
+        record_ids = None
+        if record_ids_param:
+            record_ids = [record_id.strip() for record_id in record_ids_param.split(',') if record_id.strip()]
+
+        result = verify_records_batch(
+            record_ids=record_ids,
+            session_id=session_id,
+            course_id=course_id,
+            limit=limit,
+        )
+        return Response(result)

@@ -209,17 +209,18 @@
                 <div class="alert alert-secondary py-2 mb-3" id="attendanceScannerStatus">Ready to scan. Ask the lecturer to display the QR on their dashboard, then start the scanner here.</div>
                 <div class="small text-muted mb-2">Last token captured:</div>
                 <div class="border rounded-3 bg-light p-2 text-break small" id="attendanceScannerToken">None yet</div>
-                <div class="d-flex gap-2 mt-3">
-                  <button type="button" class="btn btn-outline-primary btn-sm" id="attendanceScannerSubmitBtn">Submit token</button>
-                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.reload()">Refresh sessions</button>
-                </div>
-                <div class="small text-muted mt-2">The page will also request your location automatically when it submits.</div>
-                <div class="small text-muted mt-2" id="attendanceScannerResult"></div>
-              </div>
-            </div>
-          </div>
-      </div>
-    </div>
+<div class="d-flex gap-2 mt-3">
+                   <button type="button" class="btn btn-outline-primary btn-sm" id="attendanceScannerSubmitBtn">Submit token</button>
+                   <button type="button" class="btn btn-outline-secondary btn-sm" onclick="location.reload()">Refresh sessions</button>
+                 </div>
+                 <div class="small text-muted mt-2">The page will also request your location automatically when it submits.</div>
+                 <div class="small text-muted mt-2" id="attendanceScannerResult"></div>
+               </div>
+             </div>
+           </div>
+         </div>
+       </div>
+     </div>
 
     <div class="row g-3 mb-4">
       <div class="col-6 col-lg-4">
@@ -516,53 +517,53 @@
       });
     }
 
-    async function submitScannedAttendance(qrToken) {
-      const token = (qrToken || '').trim();
-      const resultEl = document.getElementById('attendanceScannerResult');
-      if (!token) {
-        setAttendanceScannerStatus('No QR token detected yet.', 'warning');
-        return;
-      }
+async function submitScannedAttendance(qrToken) {
+       const token = (qrToken || '').trim();
+       const resultEl = document.getElementById('attendanceScannerResult');
+       if (!token) {
+         setAttendanceScannerStatus('No QR token detected yet.', 'warning');
+         return;
+       }
 
-      try {
-        if (!locationConfirmed) {
-          throw new Error('Please confirm location before submitting attendance.');
-        }
-        if (!faceVerified) {
-          throw new Error('Please verify your face before submitting attendance.');
-        }
-        const response = await fetch('/api/attendance/submit/', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': getCsrfToken(),
-          },
-          body: JSON.stringify({
-            qr_token: token,
-            location_lat: attendanceLatitude,
-            location_lng: attendanceLongitude,
-            device_fingerprint: buildFingerprint(),
-            face_descriptor: faceDescriptor,
-          }),
-        });
+       try {
+         if (!locationConfirmed) {
+           throw new Error('Please confirm location before submitting attendance.');
+         }
+         if (!faceVerified) {
+           throw new Error('Please verify your face before submitting attendance.');
+         }
+         const response = await fetch('/api/attendance/submit/', {
+           method: 'POST',
+           credentials: 'same-origin',
+           headers: {
+             'Content-Type': 'application/json',
+             'X-CSRFToken': getCsrfToken(),
+           },
+           body: JSON.stringify({
+             qr_token: token,
+             location_lat: attendanceLatitude,
+             location_lng: attendanceLongitude,
+             device_fingerprint: buildFingerprint(),
+             face_descriptor: faceDescriptor,
+           }),
+         });
 
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(data.detail || 'Attendance submission failed.');
-        }
+         const data = await response.json().catch(() => ({}));
+         if (!response.ok) {
+           throw new Error(data.detail || 'Attendance submission failed.');
+         }
 
-        if (resultEl) {
-          resultEl.textContent = data.detail || 'Attendance submitted successfully.';
-        }
-        setAttendanceScannerStatus('Attendance captured successfully.', 'success');
-        stopAttendanceScanner();
-        window.setTimeout(() => window.location.reload(), 900);
-      } catch (error) {
-        console.error(error);
-        setAttendanceScannerStatus(error.message || 'Attendance submission failed.', 'danger');
-      }
-    }
+         if (resultEl) {
+           resultEl.textContent = data.detail || 'Attendance submitted successfully.';
+         }
+         setAttendanceScannerStatus('Attendance captured successfully.', 'success');
+         stopAttendanceScanner();
+         window.setTimeout(() => window.location.reload(), 900);
+       } catch (error) {
+         console.error(error);
+         setAttendanceScannerStatus(error.message || 'Attendance submission failed.', 'danger');
+       }
+     }
 
     async function startAttendanceScanner() {
       const video = document.getElementById('attendanceScannerVideo');
@@ -576,7 +577,7 @@
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
-        setAttendanceScannerStatus('Camera scanning is not supported here. Use the lecturer QR directly or ask for the session token fallback.', 'warning');
+setAttendanceScannerStatus('Camera scanning is not supported here. Use the lecturer QR directly or ask for the session token fallback.', 'warning');
         return;
       }
 
@@ -593,7 +594,21 @@
         requestAnimationFrame(() => tickAttendanceScanner(video, canvas));
       } catch (error) {
         console.error(error);
-        setAttendanceScannerStatus(`Could not start camera: ${error.message}`, 'danger');
+        setAttendanceScannerStatus('Could not start camera.', 'warning');
+        try {
+          attendanceScannerStream = await navigator.mediaDevices.getUserMedia({ video: true });
+          video.srcObject = attendanceScannerStream;
+          await video.play();
+          attendanceScannerActive = true;
+          if (startBtn) startBtn.disabled = true;
+          if (stopBtn) stopBtn.disabled = false;
+          if (resultEl) resultEl.textContent = '';
+          setAttendanceScannerStatus('Point your camera at the lecturer QR code. The page will submit automatically.', 'info');
+          requestAnimationFrame(() => tickAttendanceScanner(video, canvas));
+        } catch (e2) {
+          console.error(e2);
+          setAttendanceScannerStatus(`Could not start camera: ${error.message}`, 'danger');
+        }
       }
     }
 
@@ -671,6 +686,7 @@
         submitScannedAttendance(document.getElementById('attendanceScannerToken')?.textContent || '');
       }
     });
+
     async function ensureFaceModels() {
       if (faceModelsLoaded) return;
       try {

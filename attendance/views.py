@@ -34,6 +34,7 @@ from .models import (
 	ProgramOption,
 	AcademicClass,
 )
+from .utils import parse_dynamic_qr_token
 from .serializers import (
 	AcademicDepartmentSerializer,
 	ProgramOptionSerializer,
@@ -759,6 +760,35 @@ def _attendance_hash(payload):
 	return hashlib.sha256(encoded).hexdigest()
 
 
+def _resolve_session_from_token(qr_token):
+	parsed = parse_dynamic_qr_token(qr_token)
+	if parsed:
+		session = SessionModel.objects.select_related('course').filter(id=parsed['session_id']).first()
+		if not session:
+			return None, False
+		if parsed['type'] == 'CHECKIN':
+			if not session.is_active or not session.expires_at or timezone.now() > session.expires_at:
+				return None, False
+			return session, False
+		if parsed['type'] == 'CHECKOUT':
+			if not session.requires_sign_out or not session.expires_at:
+				return None, False
+			if timezone.now() > session.expires_at + timedelta(minutes=10):
+				return None, False
+			return session, True
+		return None, False
+
+	session = SessionModel.objects.select_related('course').filter(qr_token=qr_token).first()
+	if session:
+		return session, False
+
+	session = SessionModel.objects.select_related('course').filter(checkout_qr_token=qr_token).first()
+	if session:
+		return session, True
+
+	return None, False
+
+
 def _background_anchor(record_id, session_id, student_id_hash, blockchain_hash):
 	try:
 		record = AttendanceRecord.objects.select_related('student', 'session').get(id=record_id)
@@ -792,25 +822,18 @@ class SubmitAttendanceView(APIView):
 			return Response({'detail': 'Face recognition failed or no registered face profile found.'}, status=status.HTTP_403_FORBIDDEN)
 
 		now = timezone.now()
-		session = SessionModel.objects.select_related('course').filter(qr_token=data['qr_token']).first()
-		is_checkout_scan = False
-		if not session:
-			session = SessionModel.objects.select_related('course').filter(checkout_qr_token=data['qr_token']).first()
-			is_checkout_scan = bool(session)
-
+		session, is_checkout_scan = _resolve_session_from_token(data['qr_token'])
 		if not session:
 			return Response({'detail': 'Invalid session token.'}, status=status.HTTP_404_NOT_FOUND)
 
 		if session.location_lat is None or session.location_lng is None:
 			return Response({'detail': 'Session location has not been set yet.'}, status=status.HTTP_400_BAD_REQUEST)
 
-		if not _student_belongs_to_course(session.course, request.user):
-			return Response({'detail': 'Student is not enrolled in this course.'}, status=status.HTTP_403_FORBIDDEN)
-
 		if is_checkout_scan:
-			if not session.requires_sign_out or not session.checkout_qr_token:
+			if not session.requires_sign_out:
 				return Response({'detail': 'Second scan is not enabled for this session.'}, status=status.HTTP_400_BAD_REQUEST)
-			# Sign-out grace period: 10 minutes after expires_at, capped at session end time
+			if not session.expires_at:
+				return Response({'detail': 'Session expiry data is missing.'}, status=status.HTTP_400_BAD_REQUEST)
 			grace_end = session.expires_at + timedelta(minutes=10)
 			if now.replace(microsecond=0) > grace_end.replace(microsecond=0):
 				return Response({'detail': 'Sign-out period has expired.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -818,6 +841,16 @@ class SubmitAttendanceView(APIView):
 			return Response({'detail': 'Session is not active.'}, status=status.HTTP_400_BAD_REQUEST)
 		elif session.expires_at and now.replace(microsecond=0) > session.expires_at.replace(microsecond=0):
 			return Response({'detail': 'Session has expired.'}, status=status.HTTP_400_BAD_REQUEST)
+
+		# If the session is scoped to a specific academic class, only allow
+		# students who belong to that class to submit attendance. Otherwise
+		# fall back to the general course membership check.
+		if getattr(session, 'academic_class', None):
+			if not session.academic_class.students.filter(id=request.user.id).exists():
+				return Response({'detail': 'Student is not part of the academic class for this session.'}, status=status.HTTP_403_FORBIDDEN)
+		else:
+			if not _student_belongs_to_course(session.course, request.user):
+				return Response({'detail': 'Student is not enrolled in this course.'}, status=status.HTTP_403_FORBIDDEN)
 
 		existing_fingerprint = getattr(request.user, 'device_fingerprint', None)
 		if existing_fingerprint and existing_fingerprint != data['device_fingerprint']:
@@ -850,9 +883,7 @@ class SubmitAttendanceView(APIView):
 			'location_lat': data['location_lat'],
 			'location_lng': data['location_lng'],
 			'device_fingerprint': data['device_fingerprint'],
-			'submitted_at': now.isoformat(),
 		}
-		blockchain_hash = _attendance_hash(blockchain_payload)
 
 		try:
 			with transaction.atomic():
@@ -869,8 +900,11 @@ class SubmitAttendanceView(APIView):
 						device_fingerprint=data['device_fingerprint'],
 						location_lat=data['location_lat'],
 						location_lng=data['location_lng'],
-						blockchain_hash=blockchain_hash,
+						blockchain_hash='0' * 64,
 					)
+					blockchain_payload['submitted_at'] = record.submitted_at.isoformat()
+					record.blockchain_hash = _attendance_hash(blockchain_payload)
+					record.save(update_fields=['blockchain_hash'])
 					BlockchainLog.objects.create(attendance_record=record, status='PENDING')
 					if not existing_fingerprint:
 						request.user.device_fingerprint = data['device_fingerprint']
@@ -878,7 +912,7 @@ class SubmitAttendanceView(APIView):
 					transaction.on_commit(
 						lambda: threading.Thread(
 							target=_background_anchor,
-							args=(str(record.id), str(session.id), student_id_hash, blockchain_hash),
+							args=(str(record.id), str(session.id), student_id_hash, record.blockchain_hash),
 							daemon=True,
 						).start()
 					)
@@ -889,7 +923,7 @@ class SubmitAttendanceView(APIView):
 			{
 				'detail': 'Second scan recorded successfully.' if is_checkout_scan else 'Attendance submitted successfully.',
 				'attendance_id': str(record.id),
-				'blockchain_hash': blockchain_hash,
+				'blockchain_hash': record.blockchain_hash,
 				'blockchain_status': 'PENDING',
 				'scan_type': 'CHECKOUT' if is_checkout_scan else 'CHECKIN',
 				'signed_out_at': record.signed_out_at.isoformat() if getattr(record, 'signed_out_at', None) else None,
@@ -1602,4 +1636,41 @@ class AdminOptionAttendanceView(APIView):
 		if not ProgramOption.objects.filter(id=option_id).exists():
 			return Response({'detail': 'Option not found.'}, status=status.HTTP_404_NOT_FOUND)
 		data = _option_attendance(option_id)
+		return Response(data)
+
+
+class IntegrityAuditSessionsListAPI(APIView):
+	"""List all sessions for integrity audit filter dropdown."""
+	permission_classes = [IsAuthenticated, IsAdmin]
+
+	def get(self, request):
+		sessions = SessionModel.objects.select_related('course', 'lecturer').order_by('-started_at')[:200]
+		data = [
+			{
+				'id': str(s.id),
+				'course_code': s.course.code if s.course else 'N/A',
+				'course_name': s.course.name if s.course else 'N/A',
+				'lecturer': s.lecturer.get_full_name() or s.lecturer.username if s.lecturer else 'N/A',
+				'started_at': s.started_at.isoformat() if s.started_at else s.scheduled_started_at.isoformat() if s.scheduled_started_at else 'Pending',
+			}
+			for s in sessions
+		]
+		return Response(data)
+
+
+class IntegrityAuditCoursesListAPI(APIView):
+	"""List all courses for integrity audit filter dropdown."""
+	permission_classes = [IsAuthenticated, IsAdmin]
+
+	def get(self, request):
+		courses = Course.objects.select_related('lecturer').order_by('code')[:200]
+		data = [
+			{
+				'id': str(c.id),
+				'code': c.code,
+				'name': c.name,
+				'lecturer': c.lecturer.username if c.lecturer else 'N/A',
+			}
+			for c in courses
+		]
 		return Response(data)

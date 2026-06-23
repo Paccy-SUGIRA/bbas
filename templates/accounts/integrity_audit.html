@@ -1,0 +1,605 @@
+{% extends 'base.html' %}
+
+{% block title %}Attendance Integrity Audit{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="row">
+    {% include 'accounts/admin_sidebar.html' %}
+
+    <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4 py-3">
+      <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+        <h1 class="h3 mb-0">🔐 Attendance Integrity Audit</h1>
+        <div class="d-flex gap-2">
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts:dashboard' %}">Back to Dashboard</a>
+          <form action="{% url 'accounts:logout' %}" method="post" class="d-inline">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Log out">Logout</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="alert alert-info alert-dismissible fade show" role="alert">
+        <strong>Integrity Verification:</strong> Compares database, recalculated, and blockchain hashes to detect tampering.
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+      </div>
+
+      <!-- Filter Section -->
+      <div class="card mb-4">
+        <div class="card-header bg-white fw-semibold">🔍 Verification Filters</div>
+        <div class="card-body">
+          <div class="row g-3">
+            <div class="col-md-3">
+              <label class="form-label">Verification Type</label>
+              <select id="verificationType" class="form-select">
+                <option value="session">By Session</option>
+                <option value="course">By Course</option>
+                <option value="record">By Record ID</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <div id="filterControl">
+                <label class="form-label" id="filterLabel">Session</label>
+                <select id="filterValue" class="form-select">
+                  <option value="">Select...</option>
+                </select>
+              </div>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Result Limit</label>
+              <input type="number" id="resultLimit" class="form-control" value="50" min="1" max="1000">
+            </div>
+            <div class="col-md-3 d-flex align-items-end">
+              <button id="verifyBtn" type="button" class="btn btn-primary w-100">Start Verification</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Results Summary -->
+      <div id="summaryContainer" class="d-none">
+        <div class="row g-3 mb-4">
+          <div class="col-md-2">
+            <div class="p-3 bg-success bg-opacity-10 rounded border border-success">
+              <div class="text-muted small">✅ Intact</div>
+              <div id="intactCount" class="fs-4 fw-bold text-success">0</div>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="p-3 bg-danger bg-opacity-10 rounded border border-danger">
+              <div class="text-muted small">⚠️ Tampered</div>
+              <div id="tamperedCount" class="fs-4 fw-bold text-danger">0</div>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="p-3 bg-warning bg-opacity-10 rounded border border-warning">
+              <div class="text-muted small">🔗 Out of Sync</div>
+              <div id="outOfSyncCount" class="fs-4 fw-bold text-warning">0</div>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="p-3 bg-secondary bg-opacity-10 rounded border border-secondary">
+              <div class="text-muted small">📦 Missing</div>
+              <div id="missingCount" class="fs-4 fw-bold text-secondary">0</div>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="p-3 bg-danger bg-opacity-10 rounded border border-danger">
+              <div class="text-muted small">❌ Errors</div>
+              <div id="errorCount" class="fs-4 fw-bold text-danger">0</div>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="p-3 bg-info bg-opacity-10 rounded border border-info">
+              <div class="text-muted small">📊 Total</div>
+              <div id="totalCount" class="fs-4 fw-bold text-info">0</div>
+            </div>
+          </div>
+        </div>
+        <div id="summaryMessage" class="alert alert-warning mb-4" role="alert" style="display:none;"></div>
+      </div>
+
+      <!-- Loading Indicator -->
+      <div id="loadingContainer" class="text-center d-none mb-4">
+        <div class="spinner-border text-primary" role="status">
+          <span class="visually-hidden">Loading...</span>
+        </div>
+        <p class="mt-2 text-muted">Verifying records against blockchain...</p>
+      </div>
+
+      <!-- Records Table -->
+      <div id="resultsContainer" class="d-none">
+        <div class="card">
+          <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+            <span>📋 Verification Results</span>
+            <div class="btn-group" role="group">
+              <input type="radio" class="btn-check" name="filterStatus" id="filterAll" value="" checked>
+              <label class="btn btn-outline-secondary btn-sm" for="filterAll">All</label>
+              
+              <input type="radio" class="btn-check" name="filterStatus" id="filterTampered" value="TAMPERED">
+              <label class="btn btn-outline-danger btn-sm" for="filterTampered">⚠️ Tampered</label>
+              
+              <input type="radio" class="btn-check" name="filterStatus" id="filterOutOfSync" value="OUT_OF_SYNC">
+              <label class="btn btn-outline-warning btn-sm" for="filterOutOfSync">🔗 Out of Sync</label>
+              
+              <input type="radio" class="btn-check" name="filterStatus" id="filterMissing" value="MISSING">
+              <label class="btn btn-outline-secondary btn-sm" for="filterMissing">📦 Missing</label>
+            </div>
+          </div>
+          <div class="card-body" style="overflow-x: auto;">
+            <table class="table table-sm table-hover" id="resultsTable">
+              <thead class="table-light">
+                <tr>
+                  <th>Status</th>
+                  <th>Student</th>
+                  <th>Session ID</th>
+                  <th>Submitted At</th>
+                  <th>Database Hash</th>
+                  <th>Blockchain Hash</th>
+                  <th>Blockchain Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="resultsTableBody">
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail Modal -->
+      <div class="modal fade" id="recordDetailModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title">Record Integrity Details</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="recordDetailBody">
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<style>
+  .hash-display {
+    font-family: 'Courier New', monospace;
+    font-size: 0.85rem;
+    word-break: break-all;
+    max-height: 150px;
+    overflow-y: auto;
+    background: #f8f9fa;
+    padding: 8px;
+    border-radius: 4px;
+    border: 1px solid #dee2e6;
+  }
+  .status-badge {
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .table-sm tbody tr {
+    vertical-align: middle;
+  }
+</style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const verificationType = document.getElementById('verificationType');
+  const verifyBtn = document.getElementById('verifyBtn');
+  const loadingContainer = document.getElementById('loadingContainer');
+  const summaryContainer = document.getElementById('summaryContainer');
+  const resultsContainer = document.getElementById('resultsContainer');
+  const resultsTableBody = document.getElementById('resultsTableBody');
+  const recordDetailModal = new bootstrap.Modal(document.getElementById('recordDetailModal'));
+  
+  let allResults = [];
+
+  // Initialize filter dropdowns
+  loadFilterOptions();
+
+  // Event Listeners
+  verificationType.addEventListener('change', loadFilterOptions);
+  verifyBtn.addEventListener('click', performVerification);
+  
+  // Filter by status
+  document.querySelectorAll('input[name="filterStatus"]').forEach(radio => {
+    radio.addEventListener('change', filterAndDisplayResults);
+  });
+
+  async function loadFilterOptions() {
+    const type = verificationType.value;
+    const filterControl = document.getElementById('filterControl');
+
+    if (type === 'record') {
+      filterControl.innerHTML = '<label class="form-label">Record ID</label><input type="text" class="form-control" id="recordIdInput" placeholder="Paste record UUID">';
+      return;
+    }
+
+    const label = type === 'session' ? 'Session' : 'Course';
+    filterControl.innerHTML = `<label class="form-label" id="filterLabel">${label}</label><select id="filterValue" class="form-select"><option value="">Loading...</option></select>`;
+    const selectElement = document.getElementById('filterValue');
+
+    const endpoint = type === 'session'
+      ? '/api/attendance/integrity/sessions/'
+      : '/api/attendance/integrity/courses/';
+
+    try {
+      const response = await fetch(endpoint);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const items = await response.json();
+      selectElement.innerHTML = type === 'session'
+        ? '<option value="">Select a session...</option>'
+        : '<option value="">Select a course...</option>';
+
+      if (items.length === 0) {
+        const option = document.createElement('option');
+        option.disabled = true;
+        option.textContent = type === 'session' ? 'No sessions available' : 'No courses available';
+        selectElement.appendChild(option);
+        return;
+      }
+
+      items.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.id;
+        option.textContent = type === 'session'
+          ? `${item.course_code} - ${item.started_at}`
+          : `${item.code} - ${item.name}`;
+        selectElement.appendChild(option);
+      });
+    } catch (e) {
+      selectElement.innerHTML = `<option disabled>Error loading ${label.toLowerCase()}s</option>`;
+      console.error(`Error loading ${label.toLowerCase()}s:`, e);
+    }
+  }
+
+  async function performVerification() {
+    const type = verificationType.value;
+    const limit = parseInt(document.getElementById('resultLimit').value) || 50;
+    let url = '/accounts/dashboard/attendance/verify/batch/';
+    
+    if (type === 'record') {
+      const recordId = document.getElementById('recordIdInput')?.value.trim();
+      if (!recordId) {
+        alert('Please enter a record ID');
+        return;
+      }
+      url = `/accounts/dashboard/attendance/verify/${encodeURIComponent(recordId)}/`;
+    } else if (type === 'session') {
+      const selectElement = document.getElementById('filterValue');
+      const sessionId = selectElement?.value;
+      if (!sessionId) {
+        alert('Please select a session');
+        return;
+      }
+      url += `?session_id=${encodeURIComponent(sessionId)}&limit=${encodeURIComponent(limit)}`;
+    } else if (type === 'course') {
+      const selectElement = document.getElementById('filterValue');
+      const courseId = selectElement?.value;
+      if (!courseId) {
+        alert('Please select a course');
+        return;
+      }
+      url += `?course_id=${encodeURIComponent(courseId)}&limit=${encodeURIComponent(limit)}`;
+    }
+
+    loadingContainer.classList.remove('d-none');
+    resultsContainer.classList.add('d-none');
+    summaryContainer.classList.add('d-none');
+
+    try {
+      const response = await fetch(url, {
+        credentials: 'same-origin'
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      
+      if (type === 'record') {
+        allResults = [data];
+        displaySingleRecord(data);
+      } else {
+        allResults = data.records || [];
+        displayBatchResults(data);
+      }
+
+    } catch (error) {
+      alert(`Error: ${error.message}`);
+      console.error(error);
+    } finally {
+      loadingContainer.classList.add('d-none');
+    }
+  }
+
+  function displayBatchResults(batchData) {
+    const { total_checked, intact, tampered, out_of_sync, missing, errors, summary } = batchData;
+
+    document.getElementById('intactCount').textContent = intact;
+    document.getElementById('tamperedCount').textContent = tampered;
+    document.getElementById('outOfSyncCount').textContent = out_of_sync;
+    document.getElementById('missingCount').textContent = missing;
+    document.getElementById('errorCount').textContent = errors;
+    document.getElementById('totalCount').textContent = total_checked;
+
+    const summaryMsg = document.getElementById('summaryMessage');
+    if (summary.tampering_detected) {
+      summaryMsg.innerHTML = `⚠️ <strong>TAMPERING DETECTED!</strong> ${tampered} records show signs of tampering, ${out_of_sync} are out of sync.`;
+      summaryMsg.style.display = 'block';
+    } else {
+      summaryMsg.style.display = 'none';
+    }
+
+    summaryContainer.classList.remove('d-none');
+    filterAndDisplayResults();
+  }
+
+  function displaySingleRecord(record) {
+    const modal = new bootstrap.Modal(document.getElementById('recordDetailModal'));
+    const body = document.getElementById('recordDetailBody');
+    
+    const statusBadge = getStatusBadge(record.integrity_status);
+    
+    body.innerHTML = `
+      <div class="mb-3">
+        <h6 class="text-muted">Status</h6>
+        ${statusBadge}
+        <p class="mt-2 text-muted small">${escapeHtml(record.message || '')}</p>
+      </div>
+
+      ${formatRecordResultSummary(record)}
+      
+      <div class="row mb-3">
+        <div class="col-md-6">
+          <h6 class="text-muted">Student</h6>
+          <p class="fw-semibold">${escapeHtml(record.student_username || 'N/A')}</p>
+        </div>
+        <div class="col-md-6">
+          <h6 class="text-muted">Session</h6>
+          <p class="fw-semibold font-monospace small">${escapeHtml(record.session_id || 'N/A')}</p>
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <h6 class="text-muted">Submitted At</h6>
+        <p class="small">${record.submitted_at ? escapeHtml(new Date(record.submitted_at).toLocaleString()) : 'N/A'}</p>
+      </div>
+
+      <div class="mb-3">
+        <h6 class="text-muted">Database Hash</h6>
+        <div class="hash-display">${escapeHtml(record.database_hash)}</div>
+      </div>
+
+      <div class="mb-3">
+        <h6 class="text-muted">Recalculated Hash</h6>
+        <div class="hash-display">${escapeHtml(record.recalculated_hash)}</div>
+      </div>
+
+      <div class="mb-3">
+        <h6 class="text-muted">Blockchain Hash</h6>
+        <div class="hash-display">${escapeHtml(record.blockchain_hash || 'Not found')}</div>
+      </div>
+
+      <div class="row mb-3">
+        <div class="col-md-6">
+          <h6 class="text-muted">Blockchain Status</h6>
+          <p class="small"><strong>${record.blockchain_status || 'N/A'}</strong></p>
+        </div>
+        <div class="col-md-6">
+          <h6 class="text-muted">Block Number</h6>
+          <p class="small">${record.blockchain_block_number || 'N/A'}</p>
+        </div>
+      </div>
+
+      ${record.details && Object.keys(record.details).length > 0 ? `
+        <div class="alert alert-warning">
+          <h6>Details</h6>
+          <pre class="mb-0" style="font-size: 0.8rem;">${escapeHtml(JSON.stringify(record.details, null, 2))}</pre>
+        </div>
+      ` : ''}
+    `;
+
+    modal.show();
+  }
+
+  function filterAndDisplayResults() {
+    const filterStatus = document.querySelector('input[name="filterStatus"]:checked').value;
+    const filtered = filterStatus ? allResults.filter(r => r.integrity_status === filterStatus) : allResults;
+
+    resultsTableBody.innerHTML = '';
+    if (filtered.length === 0) {
+      const row = document.createElement('tr');
+      row.innerHTML = `<td colspan="8" class="text-center text-muted py-3">No records match the selected filter.</td>`;
+      resultsTableBody.appendChild(row);
+      resultsContainer.classList.remove('d-none');
+      return;
+    }
+
+    filtered.forEach(record => {
+      const statusBadge = getStatusBadge(record.integrity_status);
+      const row = document.createElement('tr');
+      row.innerHTML = `
+        <td>${statusBadge}</td>
+        <td>${escapeHtml(record.student_username || 'N/A')}</td>
+        <td><code class="small">${escapeHtml(record.session_id?.substring(0, 8) || 'N/A')}</code></td>
+        <td><small>${record.submitted_at ? escapeHtml(new Date(record.submitted_at).toLocaleString()) : 'N/A'}</small></td>
+        <td><code class="small">${escapeHtml(record.database_hash?.substring(0, 16) || 'N/A')}...</code></td>
+        <td><code class="small">${escapeHtml(record.blockchain_hash?.substring(0, 16) || 'N/A')}...</code></td>
+        <td><small>${escapeHtml(record.blockchain_status || 'N/A')}</small></td>
+        <td></td>
+      `;
+      const viewButton = document.createElement('button');
+      viewButton.className = 'btn btn-sm btn-info';
+      viewButton.textContent = 'View';
+      viewButton.addEventListener('click', () => viewRecordDetail(record));
+      row.cells[row.cells.length - 1].appendChild(viewButton);
+      resultsTableBody.appendChild(row);
+    });
+
+    resultsContainer.classList.remove('d-none');
+  }
+
+  function getStatusBadge(status) {
+    const badges = {
+      'INTACT': '<span class="badge bg-success status-badge">✅ Intact</span>',
+      'TAMPERED': '<span class="badge bg-danger status-badge">⚠️ Tampered</span>',
+      'OUT_OF_SYNC': '<span class="badge bg-warning text-dark status-badge">🔗 Out of Sync</span>',
+      'MISSING': '<span class="badge bg-secondary status-badge">📦 Missing</span>',
+      'BLOCKCHAIN_UNAVAILABLE': '<span class="badge bg-info status-badge">🔌 Blockchain Unavailable</span>',
+      'ERROR': '<span class="badge bg-danger status-badge">❌ Error</span>',
+    };
+    return badges[status] || `<span class="badge bg-secondary">${status}</span>`;
+  }
+
+  function getToken() {
+    // Try to get from localStorage or sessionStorage
+    return localStorage.getItem('access_token') || sessionStorage.getItem('access_token') || '';
+  }
+});
+
+function viewRecordDetail(record) {
+  const modal = new bootstrap.Modal(document.getElementById('recordDetailModal'));
+  const body = document.getElementById('recordDetailBody');
+  
+  const statusBadge = {
+    'INTACT': '<span class="badge bg-success status-badge">✅ Intact</span>',
+    'TAMPERED': '<span class="badge bg-danger status-badge">⚠️ Tampered</span>',
+    'OUT_OF_SYNC': '<span class="badge bg-warning text-dark status-badge">🔗 Out of Sync</span>',
+    'MISSING': '<span class="badge bg-secondary status-badge">📦 Missing</span>',
+    'BLOCKCHAIN_UNAVAILABLE': '<span class="badge bg-info status-badge">🔌 Blockchain Unavailable</span>',
+    'ERROR': '<span class="badge bg-danger status-badge">❌ Error</span>',
+  };
+  
+  body.innerHTML = `
+    <div class="mb-3">
+      <h6 class="text-muted">Status</h6>
+      ${statusBadge[record.integrity_status] || record.integrity_status}
+      <p class="mt-2 text-muted small">${escapeHtml(record.message || '')}</p>
+    </div>
+
+    ${formatRecordResultSummary(record)}
+    
+    <div class="row mb-3">
+      <div class="col-md-6">
+        <h6 class="text-muted">Student</h6>
+        <p class="fw-semibold">${record.student_username || 'N/A'}</p>
+      </div>
+      <div class="col-md-6">
+        <h6 class="text-muted">Session</h6>
+        <p class="fw-semibold font-monospace small">${record.session_id || 'N/A'}</p>
+      </div>
+    </div>
+
+    <div class="mb-3">
+      <h6 class="text-muted">Submitted At</h6>
+      <p class="small">${record.submitted_at ? escapeHtml(new Date(record.submitted_at).toLocaleString()) : 'N/A'}</p>
+    </div>
+
+    <div class="mb-3">
+      <h6 class="text-muted">Database Hash</h6>
+      <div style="font-family: 'Courier New', monospace; font-size: 0.85rem; word-break: break-all; background: #f8f9fa; padding: 8px; border-radius: 4px; border: 1px solid #dee2e6; max-height: 150px; overflow-y: auto;">
+        ${escapeHtml(record.database_hash)}
+      </div>
+    </div>
+
+    <div class="mb-3">
+      <h6 class="text-muted">Recalculated Hash</h6>
+      <div style="font-family: 'Courier New', monospace; font-size: 0.85rem; word-break: break-all; background: #f8f9fa; padding: 8px; border-radius: 4px; border: 1px solid #dee2e6; max-height: 150px; overflow-y: auto;">
+        ${escapeHtml(record.recalculated_hash)}
+      </div>
+    </div>
+
+    <div class="mb-3">
+      <h6 class="text-muted">Blockchain Hash</h6>
+      <div style="font-family: 'Courier New', monospace; font-size: 0.85rem; word-break: break-all; background: #f8f9fa; padding: 8px; border-radius: 4px; border: 1px solid #dee2e6; max-height: 150px; overflow-y: auto;">
+        ${escapeHtml(record.blockchain_hash || 'Not found')}
+      </div>
+    </div>
+
+    <div class="row mb-3">
+      <div class="col-md-6">
+        <h6 class="text-muted">Blockchain Status</h6>
+        <p class="small"><strong>${record.blockchain_status || 'N/A'}</strong></p>
+      </div>
+      <div class="col-md-6">
+        <h6 class="text-muted">Block Number</h6>
+        <p class="small">${record.blockchain_block_number || 'N/A'}</p>
+      </div>
+    </div>
+
+    ${record.details && Object.keys(record.details).length > 0 ? `
+      <div class="alert alert-warning">
+        <h6>Details</h6>
+        <pre class="mb-0" style="font-size: 0.8rem;">${escapeHtml(JSON.stringify(record.details, null, 2))}</pre>
+      </div>
+    ` : ''}
+  `;
+
+  modal.show();
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#039;',
+  }[char]));
+}
+
+function formatRecordResultSummary(record) {
+  const checks = record.checks || {};
+  const currentValues = record.current_values || {};
+  const statusMeaning = {
+    'INTACT': 'All hashes match. The record appears unchanged.',
+    'TAMPERED': 'The current database values no longer match the stored hash.',
+    'OUT_OF_SYNC': 'The database hash differs from the blockchain hash.',
+    'MISSING': 'The record is not present on the blockchain.',
+    'BLOCKCHAIN_UNAVAILABLE': 'The local database hash check passed, but the blockchain could not be reached.',
+    'ERROR': 'Verification could not be completed.',
+  };
+
+  const checkItems = [
+    ['Database vs recalculated', checks.database_vs_recalculated || 'UNKNOWN'],
+    ['Database vs blockchain', checks.database_vs_blockchain || 'UNKNOWN'],
+    ['Blockchain exists', checks.blockchain_exists === true ? 'YES' : (checks.blockchain_exists === false ? 'NO' : 'UNKNOWN')],
+  ];
+
+  return `
+    <div class="card mb-3">
+      <div class="card-body">
+        <h6 class="text-muted">Verification Result</h6>
+        <p class="mb-3">${escapeHtml(statusMeaning[record.integrity_status] || record.message || '')}</p>
+        <div class="row g-2">
+          ${checkItems.map(([label, value]) => `
+            <div class="col-md-4">
+              <div class="p-2 border rounded bg-light">
+                <div class="text-muted small">${escapeHtml(label)}</div>
+                <div class="fw-semibold">${escapeHtml(value)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="mt-3">
+          <h6 class="text-muted">Current values used for recalculation</h6>
+          <pre class="hash-display">${escapeHtml(JSON.stringify(currentValues, null, 2))}</pre>
+        </div>
+      </div>
+    </div>
+  `;
+}
+</script>
+{% endblock %}

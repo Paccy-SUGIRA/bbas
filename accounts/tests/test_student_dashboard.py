@@ -11,6 +11,7 @@ from attendance.models import (
     ProgramOption,
     Session,
 )
+from accounts.models import FaceProfile
 
 
 class StudentDashboardTest(TestCase):
@@ -35,6 +36,7 @@ class StudentDashboardTest(TestCase):
             requires_sign_out=True,
             is_anchored=True,
         )
+        FaceProfile.objects.create(user=self.student, descriptor=[0.0] * 128)
         AttendanceRecord.objects.create(
             student=self.student,
             session=self.session,
@@ -161,3 +163,44 @@ class StudentDashboardTest(TestCase):
         live = self.client.get('/accounts/dashboard/live/')
         self.assertEqual(live.status_code, 200)
         self.assertEqual(live.json()['open_count'], 1)
+
+    def test_student_dashboard_hides_session_for_other_class_when_session_academic_class_is_set(self):
+        User = get_user_model()
+        it_student = User.objects.create_user(username='it_student', password='pass1234', role='STUDENT')
+        am_student = User.objects.create_user(username='am_student', password='pass1234', role='STUDENT')
+
+        department = AcademicDepartment.objects.create(code='ENG', name='Engineering')
+        option = ProgramOption.objects.create(department=department, code='IT', name='Information Technology')
+        it_class = AcademicClass.objects.create(option=option, name='IT Year 1')
+        am_class = AcademicClass.objects.create(option=option, name='AM Year 1')
+        it_class.students.add(it_student)
+        am_class.students.add(am_student)
+
+        class_course = Course.objects.create(code='ENG101', name='Engineering Fundamentals', lecturer=self.lecturer)
+        class_course.classes.add(it_class, am_class)
+
+        now = timezone.now()
+        Session.objects.create(
+            course=class_course,
+            lecturer=self.lecturer,
+            academic_class=it_class,
+            qr_token='class-specific-token',
+            scheduled_started_at=now,
+            started_at=now,
+            expires_at=now + timezone.timedelta(hours=1),
+            location_lat=0.0,
+            location_lng=0.0,
+            location_radius_metres=100,
+            is_anchored=True,
+        )
+        FaceProfile.objects.create(user=am_student, descriptor=[0.0] * 128)
+
+        self.client.force_login(am_student)
+        response = self.client.get('/accounts/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+
+        live = self.client.get('/accounts/dashboard/live/')
+        self.assertEqual(live.status_code, 200)
+        self.assertEqual(live.json()['open_count'], 0)
+        self.assertEqual(live.json()['upcoming_count'], 0)

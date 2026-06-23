@@ -1,6 +1,7 @@
 from django.db import models
 from accounts.models import CustomUser
 import uuid
+from django.core.exceptions import ValidationError
 
 
 class Course(models.Model):
@@ -209,6 +210,18 @@ class AttendanceRecord(models.Model):
 
     def __str__(self):
         return f"{self.student.username} - {self.session}"
+
+    def clean(self):
+        # Enforce that if the session targets an academic_class, the student must belong to it.
+        if getattr(self, 'session', None) and getattr(self.session, 'academic_class', None):
+            ac = self.session.academic_class
+            if not ac.students.filter(id=self.student_id).exists():
+                raise ValidationError('Student is not a member of the session academic_class.')
+
+    def save(self, *args, **kwargs):
+        # Run model validation to guard against any code path creating invalid records.
+        self.full_clean()
+        super().save(*args, **kwargs)
 
 
 class BlockchainLog(models.Model):

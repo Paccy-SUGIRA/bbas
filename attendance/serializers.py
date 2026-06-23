@@ -118,7 +118,7 @@ class SessionCreateSerializer(serializers.Serializer):
         return value
 
 class SubmitAttendanceSerializer(serializers.Serializer):
-    qr_token = serializers.CharField(max_length=100)
+    qr_token = serializers.CharField(max_length=1024)
     location_lat = serializers.FloatField()
     location_lng = serializers.FloatField()
     device_fingerprint = serializers.CharField(max_length=2048)

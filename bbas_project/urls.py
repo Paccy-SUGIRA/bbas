@@ -19,7 +19,7 @@ from django.urls import path, include
 from django.views.generic import RedirectView
 
 urlpatterns = [
-    path('', RedirectView.as_view(url='/api/attendance/test/', permanent=False)),
+    path('', RedirectView.as_view(url='/accounts/login/', permanent=True)),
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.api_urls')),
     path('accounts/', include('accounts.urls')),
